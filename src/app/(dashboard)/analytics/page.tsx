@@ -26,6 +26,8 @@ import {
   getMonthlyChurn,
 } from "@/lib/analytics/margin-analytics";
 import { getChurnReasons } from "@/lib/analytics/churn-reasons";
+import { getContractDuration } from "@/lib/analytics/contract-duration";
+import { ContractDurationChart } from "@/components/dashboard/contract-duration-chart";
 import { formatCurrency, formatPercent, resolveMonthsParam } from "@/lib/utils";
 import { StatCard } from "@/components/charts/stat-card";
 import { AdvancedCharts } from "@/components/dashboard/advanced-charts";
@@ -70,6 +72,7 @@ export default async function AnalyticsPage({ searchParams }: Props) {
     businessBalance,
     upsellTrend,
     dealSource,
+    contractDuration,
   ] = await Promise.all([
     getAgencyKPIs(months),
     getLTVData(),
@@ -96,6 +99,7 @@ export default async function AnalyticsPage({ searchParams }: Props) {
     getBusinessBalance(),
     getUpsellTrend(12),
     getDealSourceBreakdown(),
+    getContractDuration(18),
   ]);
 
   // retainerValue is ex-GST (stored from HubSpot's amount__excl_gst_); display directly
@@ -175,6 +179,9 @@ export default async function AnalyticsPage({ searchParams }: Props) {
 
       {/* Where the live book came from */}
       <DealSourceSection data={dealSource} />
+
+      {/* How long clients stay, against the year's 9-month goal */}
+      <ContractDurationChart data={contractDuration} />
 
       {/* 3. Monthly Churn Rate */}
       <ChurnRateSection data={monthlyChurn} />

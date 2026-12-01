@@ -1,5 +1,5 @@
 import { db } from "@/lib/db";
-import { getMonthRange, toMonthKey, formatMonth, getLoadedMonthlyCost } from "@/lib/utils";
+import { getMonthRange, formatMonth, getLoadedMonthlyCost } from "@/lib/utils";
 import { getExcludedClientIds } from "./excluded-clients";
 import { dealDivisionSplit } from "./division-fy";
 import { getDownsellResolution, DOWNSELL_DEAL_SELECT, windowKeys } from "./downsells";
@@ -49,6 +49,8 @@ export async function getRevenueOverview(
   // HubSpot monthly recurring revenue from deal active windows: a deal counts
   // in every month from its start (startDate, fallback closeDate) up to but not
   // including its churn month. ex-GST = amountExGst, inc-GST = amount.
+  const now = new Date();
+  const nowKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
   const hubspotMrrEx: Record<string, number> = {};
   const hubspotMrrInc: Record<string, number> = {};
   for (const m of monthRange) { hubspotMrrEx[m] = 0; hubspotMrrInc[m] = 0; }
@@ -62,7 +64,18 @@ export async function getRevenueOverview(
     const ex = d.amountExGst ?? 0;
     const inc = d.amount ?? 0;
     for (const m of monthRange) {
-      if (m >= startKey && (!churnKey || m < churnKey)) {
+      const live =
+        m === nowKey
+          ? // The month we're in is measured as at today, the same rule as the
+            // headline tile: paying if it has started and its churn date hasn't
+            // passed. The whole-month rule below would drop a deal ending on the
+            // 18th from all of this month, and count one starting tomorrow.
+            m >= startKey &&
+            (!churnKey || m <= churnKey) &&
+            (d.startDate ?? d.closeDate ?? now) <= now &&
+            !(d.churnDate && d.churnDate <= now)
+          : m >= startKey && (!churnKey || m < churnKey);
+      if (live) {
         hubspotMrrEx[m] += ex;
         hubspotMrrInc[m] += inc;
       }

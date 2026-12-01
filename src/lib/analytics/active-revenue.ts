@@ -285,7 +285,7 @@ export async function getActiveRevenueSnapshot(): Promise<ActiveRevenueSnapshot>
   const [rawDeals, downsells] = await Promise.all([
     db.hubspotDeal.findMany({
       where: { stage: "closed_won" },
-      select: { id: true, name: true, stage: true, amount: true, amountExGst: true, contentPackageType: true, packageDescription: true, churnDate: true },
+      select: { id: true, name: true, stage: true, amount: true, amountExGst: true, contentPackageType: true, packageDescription: true, churnDate: true, startDate: true, closeDate: true },
     }),
     getDownsellResolution(),
   ]);
@@ -301,8 +301,15 @@ export async function getActiveRevenueSnapshot(): Promise<ActiveRevenueSnapshot>
   // A FUTURE churn date still counts: a deal with a known end date is current
   // revenue until that date arrives.
   const now = new Date();
+  //
+  // And a deal that hasn't STARTED isn't revenue yet: Blue Light Card's upsell,
+  // signed to start on 1 December, was lifting the tile on 30 November while
+  // the chart (rightly) left it out.
   const live = rawDeals.filter(
-    (d) => !downsells.heldOutIds.has(d.id) && !(d.churnDate && d.churnDate <= now)
+    (d) =>
+      !downsells.heldOutIds.has(d.id) &&
+      !(d.churnDate && d.churnDate <= now) &&
+      !((d.startDate ?? d.closeDate) && (d.startDate ?? d.closeDate)! > now)
   );
   // Fold upsells onto their base deal — an upsell is extra revenue for an
   // existing company, not a separate deal in the count / package breakdown.

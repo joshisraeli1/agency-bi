@@ -88,7 +88,9 @@ export async function getDivisionDashboard(
   // It is collected separately and reported alongside, never inside, MRR.
   const projectDeals = allDeals.filter((d) => {
     if (d.clientId && excludedIds.has(d.clientId)) return false;
-    if (!isProject(d)) return false;
+    // One-off work belongs here whether HubSpot tags it Project or only One-off
+    // ("SportsDirect Additional Videos" carried just One-off and vanished).
+    if (!isProject(d) && !isOneOff(d)) return false;
     if ((d.amountExGst ?? 0) <= 0) return false;
     if (divisionByDeal.get(d.id) !== division) return false;
     if (manager && (d.clientManager ?? "").trim().toLowerCase() !== manager) return false;
