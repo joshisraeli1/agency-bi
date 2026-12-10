@@ -49,8 +49,6 @@ export async function getRevenueOverview(
   // HubSpot monthly recurring revenue from deal active windows: a deal counts
   // in every month from its start (startDate, fallback closeDate) up to but not
   // including its churn month. ex-GST = amountExGst, inc-GST = amount.
-  const now = new Date();
-  const nowKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
   const hubspotMrrEx: Record<string, number> = {};
   const hubspotMrrInc: Record<string, number> = {};
   for (const m of monthRange) { hubspotMrrEx[m] = 0; hubspotMrrInc[m] = 0; }
@@ -64,17 +62,14 @@ export async function getRevenueOverview(
     const ex = d.amountExGst ?? 0;
     const inc = d.amount ?? 0;
     for (const m of monthRange) {
-      const live =
-        m === nowKey
-          ? // The month we're in is measured as at today, the same rule as the
-            // headline tile: paying if it has started and its churn date hasn't
-            // passed. The whole-month rule below would drop a deal ending on the
-            // 18th from all of this month, and count one starting tomorrow.
-            m >= startKey &&
-            (!churnKey || m <= churnKey) &&
-            (d.startDate ?? d.closeDate ?? now) <= now &&
-            !(d.churnDate && d.churnDate <= now)
-          : m >= startKey && (!churnKey || m < churnKey);
+      // Every month, the current one included, is measured the same way: where
+      // the month LANDS. A deal ending during the month doesn't count; one
+      // starting during it does. The current month was briefly measured "as
+      // at today" instead, which compared a full prior month with a December
+      // still carrying clients due to leave mid-month, so Monthly Growth read
+      // +$9,950 when December was landing ~$34K under November. Revenue vs
+      // Budget uses this same rule, so the two charts agree.
+      const live = m >= startKey && (!churnKey || m < churnKey);
       if (live) {
         hubspotMrrEx[m] += ex;
         hubspotMrrInc[m] += inc;
