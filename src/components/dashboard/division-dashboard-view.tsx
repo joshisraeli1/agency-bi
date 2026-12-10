@@ -64,6 +64,7 @@ export function DivisionDashboardView({
     month: DivisionMonth;
     kind: "new" | "churn" | "project";
   } | null>(null);
+  const [revenueMonth, setRevenueMonth] = useState<DivisionMonth | null>(null);
 
   // 18 months are fetched so the bonus period is fully covered; the charts stay
   // at 12 so they don't get unreadably dense.
@@ -149,12 +150,21 @@ export function DivisionDashboardView({
         <CardHeader>
           <CardTitle className="text-base">Revenue Over Time</CardTitle>
           <p className="text-muted-foreground text-sm mt-1">
-            Monthly recurring revenue for {displayName}, ex-GST.
+            Monthly revenue for {displayName}, ex-GST. Click a month to see every client in it.
           </p>
         </CardHeader>
         <CardContent>
           <ResponsiveContainer width="100%" height={280}>
-            <LineChart data={months} margin={{ top: 8, right: 12, bottom: 4, left: 4 }}>
+            <LineChart
+              data={months}
+              margin={{ top: 8, right: 12, bottom: 4, left: 4 }}
+              style={{ cursor: "pointer" }}
+              onClick={(state) => {
+                const label = (state as { activeLabel?: string })?.activeLabel;
+                const m = months.find((x) => x.label === label);
+                if (m) setRevenueMonth((prev) => (prev?.month === m.month ? null : m));
+              }}
+            >
               <CartesianGrid strokeDasharray="3 3" vertical={false} className="stroke-muted" />
               <XAxis dataKey="label" ticks={ticks} tick={{ fontSize: 11 }} tickLine={false} interval={0} />
               <YAxis tick={{ fontSize: 11 }} tickLine={false} axisLine={false} tickFormatter={fmtAxis} width={52} />
@@ -168,6 +178,53 @@ export function DivisionDashboardView({
               <Line type="monotone" dataKey="revenue" stroke={REVENUE_COLOR} strokeWidth={2} dot={{ r: 3 }} activeDot={{ r: 5 }} />
             </LineChart>
           </ResponsiveContainer>
+
+          {revenueMonth && (
+            <div className="rounded-lg border p-4 mt-4">
+              <div className="flex items-center justify-between gap-4">
+                <p className="font-medium text-sm">
+                  {revenueMonth.label}
+                  <span className="text-muted-foreground font-normal">
+                    {" "}· {formatCurrency(revenueMonth.revenue)} · {revenueMonth.clientCount} client
+                    {revenueMonth.clientCount === 1 ? "" : "s"}
+                  </span>
+                </p>
+                <button onClick={() => setRevenueMonth(null)} className="text-sm text-muted-foreground hover:underline shrink-0">
+                  Close
+                </button>
+              </div>
+              <ul className="mt-3 space-y-1 text-sm max-h-80 overflow-y-auto">
+                {revenueMonth.liveClients.map((c) => (
+                  <li key={c.id} className="flex justify-between gap-4 border-b last:border-0 py-0.5">
+                    <span className="truncate">{c.name}</span>
+                    <span className="tabular-nums shrink-0">{formatCurrency(c.revenue)}</span>
+                  </li>
+                ))}
+                {revenueMonth.liveClients.length === 0 && (
+                  <li className="text-muted-foreground">No recurring clients this month.</li>
+                )}
+              </ul>
+              {revenueMonth.projects.length > 0 && (
+                <>
+                  <p className="text-xs font-medium text-muted-foreground mt-4 mb-1">
+                    Project work · {formatCurrency(revenueMonth.projectRevenue)}
+                  </p>
+                  <ul className="space-y-1 text-sm">
+                    {revenueMonth.projects.map((p, i) => (
+                      <li key={`${p.id}-${i}`} className="flex justify-between gap-4 border-b last:border-0 py-0.5">
+                        <span className="truncate">{p.name}</span>
+                        <span className="tabular-nums shrink-0">{formatCurrency(p.revenue)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+              <div className="flex justify-between gap-4 text-sm font-medium border-t mt-3 pt-2">
+                <span>Total</span>
+                <span className="tabular-nums">{formatCurrency(revenueMonth.revenue)}</span>
+              </div>
+            </div>
+          )}
         </CardContent>
       </Card>
 

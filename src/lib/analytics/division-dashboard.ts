@@ -24,6 +24,9 @@ export interface DivisionMonth {
    *  forward. Already included in `revenue` above. */
   projectRevenue: number;
   projects: DivisionClient[];
+  /** Every client live this month with its recurring revenue (deals summed per
+   *  client), largest first. Together with `projects` it adds up to `revenue`. */
+  liveClients: DivisionClient[];
   clientCount: number;
   newRevenue: number;
   churnedRevenue: number;
@@ -117,7 +120,7 @@ export async function getDivisionDashboard(
     let revenue = 0;
     let newRevenue = 0;
     let churnedRevenue = 0;
-    const liveClients = new Set<string>();
+    const liveClients = new Map<string, DivisionClient>();
     const newClients: DivisionClient[] = [];
     const churnedClients: DivisionClient[] = [];
 
@@ -129,7 +132,10 @@ export async function getDivisionDashboard(
 
       if (month >= startKey && (!churnKey || month < churnKey)) {
         revenue += amt;
-        liveClients.add(d.clientId ?? d.id);
+        const key = d.clientId ?? d.id;
+        const c = liveClients.get(key);
+        if (c) c.revenue += amt;
+        else liveClients.set(key, { id: key, name: (d.companyName || d.name).trim(), revenue: amt });
       }
       // A downsell replacement is never new business, and the deal it replaces
       // never churns in full — the pair's net movement is handled below.
@@ -182,6 +188,9 @@ export async function getDivisionDashboard(
       recurringRevenue: Math.round(revenue),
       projectRevenue,
       projects,
+      liveClients: [...liveClients.values()]
+        .map((c) => ({ ...c, revenue: Math.round(c.revenue) }))
+        .sort((a, b) => b.revenue - a.revenue),
       clientCount: liveClients.size,
       newRevenue: Math.round(newRevenue),
       churnedRevenue: Math.round(churnedRevenue),
