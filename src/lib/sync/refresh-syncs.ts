@@ -478,7 +478,7 @@ const PNL_CATEGORY = "xero_pnl_income";
 interface XeroConfig { accessToken: string; refreshToken: string; tenantId: string; tenantName?: string; expiresAt?: number }
 
 // Load the stored Xero token, refreshing + persisting it if expired.
-async function getValidXeroToken(): Promise<{ accessToken: string; tenantId: string }> {
+export async function getValidXeroToken(): Promise<{ accessToken: string; tenantId: string }> {
   const cfgRow = await db.integrationConfig.findUnique({ where: { provider: "xero" } });
   if (!cfgRow || cfgRow.configJson === "{}") throw new Error("Xero not connected");
   let cfg = decryptJson<XeroConfig>(cfgRow.configJson);

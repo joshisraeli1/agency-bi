@@ -23,6 +23,10 @@ export interface XeroInvoice {
   AmountDue: number;
   AmountPaid: number;
   CurrencyCode: string;
+  /** Units of the invoice currency per unit of the base currency (AUD). */
+  CurrencyRate?: number;
+  Reference?: string;
+  LineAmountTypes?: string; // Exclusive | Inclusive | NoTax
   LineItems: XeroLineItem[];
 }
 
@@ -31,6 +35,7 @@ export interface XeroLineItem {
   Quantity: number;
   UnitAmount: number;
   LineAmount: number;
+  TaxAmount?: number;
   AccountCode: string;
 }
 
@@ -687,6 +692,39 @@ export async function* fetchInvoices(
     if (invoices.length < 100) break;
     page++;
   } while (true);
+}
+
+/**
+ * Every sales invoice and sales credit note dated in one calendar month.
+ * Filtered server-side, so a month is one or two pages rather than the whole
+ * ledger. Credit notes come back in the invoice shape (they share it).
+ */
+export async function fetchSalesDocumentsForMonth(
+  accessToken: string,
+  tenantId: string,
+  month: string // yyyy-MM
+): Promise<{ invoices: XeroInvoice[]; creditNotes: XeroInvoice[] }> {
+  const [y, m] = month.split("-").map(Number);
+  const next = new Date(y, m, 1);
+  const range = `Date>=DateTime(${y},${String(m).padStart(2, "0")},01) AND Date<DateTime(${next.getFullYear()},${String(next.getMonth() + 1).padStart(2, "0")},01)`;
+  const pageAll = async (path: string, key: "Invoices" | "CreditNotes", type: string) => {
+    const out: XeroInvoice[] = [];
+    for (let page = 1; ; page++) {
+      const res = await xeroFetch<Record<string, XeroInvoice[]>>(accessToken, tenantId, path, {
+        where: `Type=="${type}" AND ${range}`,
+        page: String(page),
+      });
+      const rows = res[key] ?? [];
+      out.push(...rows);
+      if (rows.length < 100) break;
+    }
+    return out;
+  };
+  const [invoices, creditNotes] = await Promise.all([
+    pageAll("/Invoices", "Invoices", "ACCREC"),
+    pageAll("/CreditNotes", "CreditNotes", "ACCRECCREDIT"),
+  ]);
+  return { invoices, creditNotes };
 }
 
 export async function* fetchExpenses(

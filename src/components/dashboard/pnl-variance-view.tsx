@@ -6,6 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { AlertTriangle, ArrowRight } from "lucide-react";
 import { formatCurrency } from "@/lib/utils";
 import type { AccountRow, PnlVariance, DivisionReconciliation } from "@/lib/analytics/pnl-variance";
+import type { InvoiceGap, DivisionGap, GapKind } from "@/lib/analytics/invoice-gap";
 
 const TONE: Record<AccountRow["tone"], string> = {
   neutral: "text-muted-foreground",
@@ -83,7 +84,72 @@ function Rows({
   );
 }
 
-function ReconciliationRow({ r }: { r: DivisionReconciliation }) {
+type GapState = { status: "idle" } | { status: "loading" } | { status: "error"; message: string } | { status: "done"; data: InvoiceGap };
+
+const GAP_LABEL: Record<GapKind, string> = {
+  not_invoiced: "Not invoiced",
+  under_invoiced: "Under-invoiced",
+  over_invoiced: "Over-invoiced",
+  credited: "Credit note",
+  not_in_hubspot: "Not in HubSpot",
+  likely_alias: "Name mismatch",
+};
+
+function ClientGapList({ gap, unexplained }: { gap: DivisionGap; unexplained: number }) {
+  const moving = gap.items.filter((i) => i.kind !== "likely_alias");
+  const aliases = gap.items.filter((i) => i.kind === "likely_alias");
+  const explained = moving.reduce((s, i) => s + i.delta, 0);
+  const rest = unexplained - explained;
+  if (gap.items.length === 0) {
+    return (
+      <p className="text-muted-foreground text-xs mt-2">
+        Every HubSpot client in this division was invoiced its contracted amount. The gap is
+        entries posted straight to the P&amp;L (journals, accruals), not a client.
+      </p>
+    );
+  }
+  return (
+    <div className="mt-2 rounded-md border bg-background">
+      <ul className="divide-y">
+        {[...moving, ...aliases].map((i, n) => (
+          <li key={`${i.client}-${i.kind}-${n}`} className="px-3 py-1.5">
+            <div className="flex items-baseline justify-between gap-3">
+              <span className="font-medium text-foreground truncate">
+                {i.client}
+                <span className="ml-2 text-xs font-normal text-muted-foreground">{GAP_LABEL[i.kind]}</span>
+              </span>
+              {i.kind !== "likely_alias" && (
+                <span className={`tabular-nums shrink-0 ${i.delta < 0 ? "text-red-700 dark:text-red-400" : "text-green-700 dark:text-green-400"}`}>
+                  {i.delta < 0 ? "−" : "+"}
+                  {formatCurrency(Math.abs(i.delta))}
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-muted-foreground">{i.note}</p>
+          </li>
+        ))}
+      </ul>
+      {Math.abs(rest) >= 500 && (
+        <p className="text-xs text-muted-foreground border-t px-3 py-1.5">
+          These clients account for {explained < 0 ? "−" : "+"}
+          {formatCurrency(Math.abs(explained))} of the gap. The other {formatCurrency(Math.abs(rest))} was
+          posted straight to the P&amp;L (journals, accruals) rather than invoiced.
+        </p>
+      )}
+    </div>
+  );
+}
+
+function ReconciliationRow({
+  r,
+  gap,
+  onFind,
+}: {
+  r: DivisionReconciliation;
+  gap: GapState;
+  onFind: () => void;
+}) {
+  const division = gap.status === "done" ? gap.data.divisions.find((d) => d.division === r.division) : undefined;
   return (
     <tr className="border-b bg-muted/40">
       <td className="py-2 px-3 font-medium">{r.division}</td>
@@ -126,6 +192,18 @@ function ReconciliationRow({ r }: { r: DivisionReconciliation }) {
             </span>
           )}
         </p>
+        {Math.abs(r.unexplained) >= 500 &&
+          (division ? (
+            <ClientGapList gap={division} unexplained={r.unexplained} />
+          ) : gap.status === "loading" ? (
+            <p className="text-xs text-muted-foreground">Checking {r.division} invoices in Xero…</p>
+          ) : gap.status === "error" ? (
+            <p className="text-xs text-red-700 dark:text-red-400">Couldn&apos;t reach Xero: {gap.message}</p>
+          ) : gap.status === "idle" ? (
+            <button onClick={onFind} className="text-xs font-medium text-primary hover:underline">
+              Which clients? →
+            </button>
+          ) : null)}
       </td>
     </tr>
   );
@@ -134,6 +212,24 @@ function ReconciliationRow({ r }: { r: DivisionReconciliation }) {
 export function PnlVarianceView({ data }: { data: PnlVariance }) {
   const router = useRouter();
   const [showAll, setShowAll] = useState(false);
+  // One Xero call answers every division, so it is fetched once per month shown.
+  const [gap, setGap] = useState<GapState>({ status: "idle" });
+  const [gapMonth, setGapMonth] = useState(data.month);
+  if (gapMonth !== data.month) {
+    setGapMonth(data.month);
+    setGap({ status: "idle" });
+  }
+  const findClients = async () => {
+    setGap({ status: "loading" });
+    try {
+      const res = await fetch(`/api/pnl/invoice-gap?month=${data.month}`);
+      const body = await res.json();
+      if (!res.ok) throw new Error(body?.error ?? `HTTP ${res.status}`);
+      setGap({ status: "done", data: body as InvoiceGap });
+    } catch (e) {
+      setGap({ status: "error", message: e instanceof Error ? e.message : "unknown error" });
+    }
+  };
   const needsLook = [...data.revenue, ...data.costs].filter((r) => r.tone !== "neutral").length;
 
   // Revenue is grouped by division so the HubSpot comparison can sit with the
@@ -238,7 +334,7 @@ export function PnlVarianceView({ data }: { data: PnlVariance }) {
                   return (
                     <>
                       <Rows key={division} rows={rows} showAll={showAll} />
-                      {recon && <ReconciliationRow key={`${division}-recon`} r={recon} />}
+                      {recon && <ReconciliationRow key={`${division}-recon`} r={recon} gap={gap} onFind={findClients} />}
                     </>
                   );
                 })}
