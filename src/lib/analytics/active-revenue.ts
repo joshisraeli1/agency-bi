@@ -302,14 +302,14 @@ export async function getActiveRevenueSnapshot(): Promise<ActiveRevenueSnapshot>
   // revenue until that date arrives.
   const now = new Date();
   //
-  // And a deal that hasn't STARTED isn't revenue yet: Blue Light Card's upsell,
-  // signed to start on 1 December, was lifting the tile on 30 November while
-  // the chart (rightly) left it out.
+  // A deal that is closed won but hasn't STARTED yet still counts: signed
+  // revenue belongs in the headline (Josh's call, Dec 2026). The monthly
+  // charts still place it in its start month, so the tile can sit above the
+  // current month's bar while upcoming deals are waiting to begin.
   const live = rawDeals.filter(
     (d) =>
       !downsells.heldOutIds.has(d.id) &&
-      !(d.churnDate && d.churnDate <= now) &&
-      !((d.startDate ?? d.closeDate) && (d.startDate ?? d.closeDate)! > now)
+      !(d.churnDate && d.churnDate <= now)
   );
   // Fold upsells onto their base deal — an upsell is extra revenue for an
   // existing company, not a separate deal in the count / package breakdown.
