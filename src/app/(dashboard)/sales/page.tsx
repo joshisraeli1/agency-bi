@@ -4,6 +4,8 @@ import { SALESPEOPLE, salespersonByEmail } from "@/lib/analytics/salespeople";
 import { getMichaelSalesData } from "@/lib/analytics/michael-sales";
 import { getCommissionSales } from "@/lib/analytics/commission-sales";
 import { getSalesActivity } from "@/lib/analytics/sales-activity";
+import { bucketDealWeeks } from "@/lib/analytics/deal-weeks";
+import { getConversationKinds, COUNTED_KINDS } from "@/lib/analytics/conversation-kinds";
 import { getMeetingsBooked } from "@/lib/analytics/meetings-booked";
 import { SalesTeamView } from "@/components/dashboard/sales-team-view";
 import { RANGES, type RangeKey } from "@/lib/sales-ranges";
@@ -45,7 +47,7 @@ export default async function SalesPage({
   // mean comparing a revenue target against a signing count.
   const people = await Promise.all(
     SALESPEOPLE.map(async (p) => {
-      const [sales, activity, meetings, windowActivity] = await Promise.all([
+      const [sales, activity, meetings, windowActivity, windowMeetings, kinds] = await Promise.all([
         getMichaelSalesData(p.ownerId, p.name),
         getSalesActivity(52, p.ownerId),
         getMeetingsBooked(30, p.ownerId),
@@ -62,6 +64,12 @@ export default async function SalesPage({
           },
           _count: { _all: true },
         }),
+        // Meetings by id, so the card counts net new + re-engage like the charts.
+        db.hubspotActivity.findMany({
+          where: { ownerId: p.ownerId, type: "meeting", timestamp: { gte: since } },
+          select: { id: true },
+        }),
+        getConversationKinds(),
       ]);
       const countOf = (type: string) => windowActivity.find((r) => r.type === type)?._count._all ?? 0;
       const byLabel = (byMonth: Record<string, { name: string; amount: number }[]>) =>
@@ -85,7 +93,7 @@ export default async function SalesPage({
           : Math.round(sales.pipeline.reduce((s, x) => s + x.value, 0)),
         window: {
           dealsCreated: sales.createdDealDates.filter((d) => new Date(d) >= since).length,
-          meetings: countOf("meeting"),
+          meetings: windowMeetings.filter((m) => COUNTED_KINDS.has(kinds.meetingKind.get(m.id) ?? "net_new")).length,
           calls: countOf("call"),
           emails: countOf("email"),
         },
@@ -100,12 +108,15 @@ export default async function SalesPage({
           calls: w.calls ?? 0,
           emails: w.emails ?? 0,
         })),
+        dealWeeks: bucketDealWeeks(sales.createdDeals),
         signed: commission?.signed ?? null,
         signingTarget: commission?.target ?? null,
         meetingDays: meetings.days.map((d) => ({
           label: d.label,
           booked: d.booked,
-          meetings: d.meetings.map((m) => ({ client: m.client, scheduledFor: m.scheduledFor })),
+          netNew: d.netNew,
+          reengage: d.reengage,
+          meetings: d.meetings.map((m) => ({ client: m.client, scheduledFor: m.scheduledFor, kind: m.kind })),
         })),
       };
     })

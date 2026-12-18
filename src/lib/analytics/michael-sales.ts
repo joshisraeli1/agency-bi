@@ -1,6 +1,7 @@
 import { db } from "@/lib/db";
 import { getMonthRange } from "@/lib/utils";
 import { getDownsellResolution, isDownsell } from "./downsells";
+import { getConversationKinds, type DealKind } from "./conversation-kinds";
 
 export const MICHAEL_OWNER_ID = "76570622";
 export const MICHAEL_NAME = "Michael Shenfield";
@@ -125,6 +126,9 @@ export interface MichaelSalesData {
   /** Create date of every counted (non-downsell) deal, ISO — lets a page count
    *  any window, not just whole months. */
   createdDealDates: string[];
+  /** The same deals with name and amount, for weekly charts and their drill-down.
+   *  `kind` says whether the company was new or an old conversation revived. */
+  createdDeals: (DealRef & { createdAt: string; kind: DealKind })[];
 }
 
 function emptySeries(months: string[]): MonthlyValue[] {
@@ -155,7 +159,7 @@ export async function getMichaelSalesData(
   // -----------------------------------------------------------------------
   // Deal-level data (HubspotDeal)
   // -----------------------------------------------------------------------
-  const [deals, downsells] = await Promise.all([
+  const [deals, downsells, kinds] = await Promise.all([
     db.hubspotDeal.findMany({
       where: { ownerId },
       select: {
@@ -165,6 +169,7 @@ export async function getMichaelSalesData(
       },
     }),
     getDownsellResolution(),
+    getConversationKinds(),
   ]);
 
   // A downsell renegotiates existing business — it is neither a win nor new
@@ -270,11 +275,13 @@ export async function getMichaelSalesData(
   const dealsCreatedPerMonth = emptySeries(months24);
   let dealsCreatedLast12mo = 0;
   const createdDealDates: string[] = [];
+  const createdDeals: (DealRef & { createdAt: string; kind: DealKind })[] = [];
   for (const d of deals) {
     if (isDownsellDeal(d)) continue;
     const key = toMonthKey(d.createDate);
     if (!key) continue;
     createdDealDates.push(d.createDate!.toISOString());
+    createdDeals.push({ name: d.name, amount: d.amountExGst ?? d.amount ?? 0, createdAt: d.createDate!.toISOString(), kind: kinds.dealKind.get(d.id) ?? "net_new" });
     applyToSeries(dealsCreatedPerMonth, key, 1);
     if (key >= twelveMonthsAgoKey) dealsCreatedLast12mo += 1;
     (createdDealsByMonth[key] ??= []).push({ name: d.name, amount: d.amountExGst ?? d.amount ?? 0 });
@@ -386,6 +393,7 @@ export async function getMichaelSalesData(
     newRevenuePerMonth,
     dealsCreatedPerMonth,
     createdDealDates,
+    createdDeals,
     mrrDealsByMonth,
     createdDealsByMonth,
     newRevenueDealsByMonth,

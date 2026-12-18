@@ -19,14 +19,14 @@ export interface SalesActivity {
 }
 
 /** Monday 00:00 of the week containing `d`, in local time. */
-function weekStart(d: Date): Date {
+export function weekStart(d: Date): Date {
   const out = new Date(d.getFullYear(), d.getMonth(), d.getDate());
   const dow = (out.getDay() + 6) % 7; // Mon=0 … Sun=6
   out.setDate(out.getDate() - dow);
   return out;
 }
 
-const key = (d: Date) =>
+export const dayKey = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -54,8 +54,8 @@ export async function getSalesActivity(
   for (let i = 0; i < weeks; i++) {
     const d = new Date(firstMonday);
     d.setDate(d.getDate() + i * 7);
-    buckets.set(key(d), {
-      weekStart: key(d),
+    buckets.set(dayKey(d), {
+      weekStart: dayKey(d),
       label: `${d.getDate()} ${MONTHS[d.getMonth()]}`,
       emails: 0,
       calls: 0,
@@ -68,7 +68,7 @@ export async function getSalesActivity(
   let callsWithDuration = 0;
 
   for (const r of rows) {
-    const bucket = buckets.get(key(weekStart(r.timestamp)));
+    const bucket = buckets.get(dayKey(weekStart(r.timestamp)));
     if (!bucket) continue;
     if (r.type === "email") {
       if (r.direction === "INCOMING_EMAIL") continue; // received, not sent

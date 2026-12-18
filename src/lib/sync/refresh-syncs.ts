@@ -93,6 +93,68 @@ async function loadOwnerNames(token: string): Promise<Map<string, string>> {
   return byId;
 }
 
+// Free-mail and our own domains name no company, so they never key a match.
+const NON_COMPANY_DOMAINS = new Set([
+  "swan.studio", "swanstudio.com.au", "urbanswan.com.au",
+  "gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "msn.com",
+  "yahoo.com", "yahoo.com.au", "icloud.com", "me.com", "mac.com", "bigpond.com",
+  "bigpond.net.au", "optusnet.com.au", "proton.me", "protonmail.com",
+]);
+
+/**
+ * The company behind each object, as the email domain of its associated
+ * contacts ("hnry.io") — the one company key that holds up in this account,
+ * where company records are duplicated ("Cluey" and "Cluey Learning") or
+ * missing altogether. Only the domain is kept, never a person's address.
+ *
+ * Batched: one association read and one contact read per 100 objects.
+ */
+async function loadContactDomains(
+  object: "meetings" | "calls" | "emails" | "deals",
+  ids: string[],
+  token: string
+): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (ids.length === 0) return out;
+  try {
+    const contactsByObject = new Map<string, string[]>();
+    for (let i = 0; i < ids.length; i += 100) {
+      const res = await hubspotPost<{ results?: { from: { id: string }; to?: { toObjectId: string | number }[] }[] }>(
+        `/crm/v4/associations/${object}/contacts/batch/read`,
+        { inputs: ids.slice(i, i + 100).map((id) => ({ id })) },
+        token
+      );
+      for (const r of res.results ?? []) {
+        contactsByObject.set(String(r.from.id), (r.to ?? []).map((t) => String(t.toObjectId)));
+      }
+    }
+    const contactIds = [...new Set([...contactsByObject.values()].flat())];
+    const domainByContact = new Map<string, string>();
+    for (let i = 0; i < contactIds.length; i += 100) {
+      const res = await hubspotPost<{ results?: { id: string; properties: Record<string, string | null> }[] }>(
+        "/crm/v3/objects/contacts/batch/read",
+        { inputs: contactIds.slice(i, i + 100).map((id) => ({ id })), properties: ["email"] },
+        token
+      );
+      for (const c of res.results ?? []) {
+        const domain = c.properties?.email?.split("@")[1]?.trim().toLowerCase().replace(/^www\./, "");
+        if (domain && !NON_COMPANY_DOMAINS.has(domain)) domainByContact.set(c.id, domain);
+      }
+    }
+    for (const [objectId, contacts] of contactsByObject) {
+      const domain = contacts.map((c) => domainByContact.get(c)).find(Boolean);
+      if (domain) out.set(objectId, domain);
+    }
+  } catch {
+    // A missing domain degrades classification; it must never fail a sync.
+  }
+  return out;
+}
+
+/** A meeting whose title says it's onboarding a won client, not selling. */
+const isKickoffTitle = (title: string | null | undefined) =>
+  !!title && /\bkick[\s-]?off\b|\bonboarding\b/i.test(title);
+
 export async function syncHubspotDeals(): Promise<{ inPipeline: number; upserted: number; removed: number; promoted: number }> {
   const token = process.env.HUBSPOT_ACCESS_TOKEN ?? "";
   if (!token) throw new Error("HUBSPOT_ACCESS_TOKEN not set");
@@ -134,6 +196,8 @@ export async function syncHubspotDeals(): Promise<{ inPipeline: number; upserted
     db.clientAlias.findMany({ select: { clientId: true, alias: true } }),
   ]);
   const clientIndex = buildClientIndex(allClients, allAliases);
+
+  const dealDomains = await loadContactDomains("deals", relevant.map((d) => d.id), token);
 
   const now = new Date();
   const rows = relevant.map((deal) => {
@@ -177,6 +241,7 @@ export async function syncHubspotDeals(): Promise<{ inPipeline: number; upserted
       contractTerms: p.contract_terms ?? null,
       commissionType: p.commission_type ?? null,
       industry: p.industry_type ?? null,
+      domain: dealDomains.get(deal.id) ?? null,
       lastSyncedAt: now,
     };
   });
@@ -253,7 +318,10 @@ const TRACKED_ACTIVITY_OWNERS = SALES_OWNER_IDS;
 
 /**
  * Calls and emails are counts only: timestamp, owner and direction, nothing
- * else — no subject, body or recipient ever leaves HubSpot.
+ * else — no subject, body or recipient ever leaves HubSpot. The one addition is
+ * the COMPANY email domain ("hnry.io", never an address) on replies received
+ * and on calls that reached someone, which is how a meeting is told apart as
+ * net new or a re-engagement (see conversation-kinds.ts).
  *
  * Meetings are the one exception, and a deliberate one. A meetings-booked chart
  * that cannot say which client was booked is a dead end, so the ASSOCIATED
@@ -267,7 +335,7 @@ const ACTIVITY_SOURCES = [
   // the meeting is SCHEDULED (often months out) and hs_createdate is when it
   // was BOOKED. The board measures booking activity, so the row is stamped with
   // the latter and the scheduled time is kept alongside it.
-  { type: "meeting", object: "meetings", properties: ["hs_timestamp", "hubspot_owner_id", "hs_meeting_outcome", "hs_createdate"] },
+  { type: "meeting", object: "meetings", properties: ["hs_timestamp", "hubspot_owner_id", "hs_meeting_outcome", "hs_createdate", "hs_meeting_title"] },
 ] as const;
 
 /**
@@ -388,7 +456,8 @@ export async function syncHubspotActivity(): Promise<{ calls: number; emails: nu
     id: string; type: string; ownerId: string | null; ownerName: string | null;
     timestamp: Date; direction: string | null; status: string | null;
     durationMs: number | null; fromNumber: string | null; source: string | null;
-    outcome: string | null; clientName: string | null; lastSyncedAt: Date;
+    outcome: string | null; clientName: string | null;
+    domain: string | null; kickoff: boolean | null; lastSyncedAt: Date;
   }[] = [];
 
   for (const source of ACTIVITY_SOURCES) {
@@ -412,6 +481,19 @@ export async function syncHubspotActivity(): Promise<{ calls: number; emails: nu
       source.type === "meeting"
         ? await loadMeetingCompanies(results.map((r) => r.id), token)
         : new Map<string, string>();
+
+    // The company domain, for the activity that shows a two-way conversation:
+    // every meeting, every reply received, and calls that reached someone or
+    // were logged by hand. Outbound email and unanswered dials are one-way —
+    // every cold prospect has those — so they are left as counts only.
+    const conversational = results.filter((r) => {
+      const p = r.properties;
+      if (source.type === "meeting") return true;
+      if (source.type === "email") return p.hs_email_direction === "INCOMING_EMAIL";
+      const label = p.hs_call_disposition ? outcomeLabels.get(p.hs_call_disposition) : null;
+      return !p.hs_call_disposition || label === "Connected" || label === "Meeting booked";
+    });
+    const domains = await loadContactDomains(source.object, conversational.map((r) => r.id), token);
 
     const rows = results
       .map((r) => {
@@ -445,6 +527,9 @@ export async function syncHubspotActivity(): Promise<{ calls: number; emails: nu
             ? outcomeLabels.get(p.hs_call_disposition) ?? null
             : p.hs_meeting_outcome ?? null,
           clientName: meetingCompanies.get(r.id) ?? null,
+          domain: domains.get(r.id) ?? null,
+          // Read from the title, but only the yes/no is kept — never the title.
+          kickoff: source.type === "meeting" ? isKickoffTitle(p.hs_meeting_title) : null,
           lastSyncedAt: now,
         };
       })
