@@ -1,4 +1,5 @@
 import { db } from "@/lib/db";
+import { getConversationKinds, COUNTED_KINDS, type MeetingKind } from "./conversation-kinds";
 
 export interface BookedMeeting {
   id: string;
@@ -8,12 +9,17 @@ export interface BookedMeeting {
   scheduledFor: string | null;
   outcome: string | null;
   upcoming: boolean;
+  /** Net new / re-engage count as bookings; follow-ups and kick-offs are listed but not counted. */
+  kind: MeetingKind;
 }
 
 export interface MeetingDay {
   date: string; // YYYY-MM-DD
   label: string; // "9 Sep"
+  /** Net new + re-engage: the meetings that count as bookings. */
   booked: number;
+  netNew: number;
+  reengage: number;
   /** The meetings behind the bar: which client, and when it lands. The sync
    *  carries the associated company but never the title, attendees or notes. */
   meetings: BookedMeeting[];
@@ -22,7 +28,11 @@ export interface MeetingDay {
 export interface MeetingsBooked {
   days: MeetingDay[];
   total: number;
-  /** Meetings booked in the window that are still in the future. */
+  netNew: number;
+  reengage: number;
+  /** Follow-ups and kick-offs in the window — listed, not counted. */
+  notCounted: number;
+  /** Counted meetings booked in the window that are still in the future. */
   upcoming: number;
   /** Days in the window on which at least one meeting was booked. */
   activeDays: number;
@@ -47,11 +57,14 @@ export async function getMeetingsBooked(
   start.setHours(0, 0, 0, 0);
   start.setDate(start.getDate() - (days - 1));
 
-  const rows = await db.hubspotActivity.findMany({
-    where: { type: "meeting", timestamp: { gte: start }, ...(ownerId ? { ownerId } : {}) },
-    select: { id: true, timestamp: true, status: true, outcome: true, clientName: true },
-    orderBy: { timestamp: "asc" },
-  });
+  const [rows, kinds] = await Promise.all([
+    db.hubspotActivity.findMany({
+      where: { type: "meeting", timestamp: { gte: start }, ...(ownerId ? { ownerId } : {}) },
+      select: { id: true, timestamp: true, status: true, outcome: true, clientName: true },
+      orderBy: { timestamp: "asc" },
+    }),
+    getConversationKinds(),
+  ]);
 
   // Seed every day so a quiet day is a visible zero rather than a gap.
   const buckets = new Map<string, MeetingDay>();
@@ -62,6 +75,8 @@ export async function getMeetingsBooked(
       date: dayKey(d),
       label: `${d.getDate()} ${MONTHS[d.getMonth()]}`,
       booked: 0,
+      netNew: 0,
+      reengage: 0,
       meetings: [],
     });
   }
@@ -71,17 +86,22 @@ export async function getMeetingsBooked(
   for (const r of rows) {
     const bucket = buckets.get(dayKey(r.timestamp));
     if (!bucket) continue;
-    bucket.booked++;
+    const kind = kinds.meetingKind.get(r.id) ?? "net_new";
+    const counted = COUNTED_KINDS.has(kind);
+    if (counted) bucket.booked++;
+    if (kind === "net_new") bucket.netNew++;
+    if (kind === "reengage") bucket.reengage++;
     const scheduled = r.status ? new Date(r.status) : null;
     const valid = scheduled && !Number.isNaN(scheduled.getTime());
     const ahead = !!valid && scheduled! > now;
-    if (ahead) upcoming++;
+    if (ahead && counted) upcoming++;
     bucket.meetings.push({
       id: r.id,
       client: r.clientName,
       scheduledFor: valid ? scheduled!.toISOString() : null,
       outcome: r.outcome,
       upcoming: ahead,
+      kind,
     });
   }
   for (const b of buckets.values()) {
@@ -92,6 +112,9 @@ export async function getMeetingsBooked(
   return {
     days: out,
     total: out.reduce((s, d) => s + d.booked, 0),
+    netNew: out.reduce((s, d) => s + d.netNew, 0),
+    reengage: out.reduce((s, d) => s + d.reengage, 0),
+    notCounted: out.reduce((s, d) => s + d.meetings.length - d.booked, 0),
     upcoming,
     activeDays: out.filter((d) => d.booked > 0).length,
   };

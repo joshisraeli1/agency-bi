@@ -172,6 +172,8 @@ model HubspotActivity {
   source       String? // calls: VOIP for dialler calls, null when logged by hand
   outcome      String? // calls: disposition label — Connected/No answer/Meeting booked/...
   clientName   String? // meetings: the associated HubSpot company. Set only for meetings — calls and emails stay counts-only.
+  domain       String? // company email domain of the associated contacts (e.g. "hnry.io"). Set on meetings, replies received and conversation calls — never a person's address.
+  kickoff      Boolean? // meetings: title reads as a kick-off/onboarding. The title itself is not stored.
   lastSyncedAt DateTime @default(now())
 
   @@index([type, timestamp])
@@ -203,6 +205,7 @@ model HubspotDeal {
   packageDescription String? // HubSpot "Package Description" — Legacy|One-off|Combo|Other|Upsell
   commissionType     String? // HubSpot "Commission Type" — Support|Owned (Owned → 9% commission)
   industry           String?
+  domain             String? // company email domain of the deal's contacts — ties it to meetings and calls with the same company
   lastSyncedAt       DateTime  @default(now())
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
