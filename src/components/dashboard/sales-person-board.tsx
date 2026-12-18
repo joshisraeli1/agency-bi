@@ -7,6 +7,8 @@ import { MichaelCommissionSection } from "@/components/dashboard/michael-commiss
 import { SalesActivityCharts } from "@/components/dashboard/sales-activity-charts";
 import { CallActivityChart } from "@/components/dashboard/call-activity-chart";
 import { MeetingsBookedChart } from "@/components/dashboard/meetings-booked-chart";
+import { WeeklyDealsChart } from "@/components/dashboard/weekly-deals-chart";
+import { bucketDealWeeks } from "@/lib/analytics/deal-weeks";
 import type { MichaelSalesData } from "@/lib/analytics/michael-sales";
 import type { SalesActivity } from "@/lib/analytics/sales-activity";
 import type { CallActivity } from "@/lib/analytics/call-activity";
@@ -82,6 +84,8 @@ export function SalesPersonBoard({
 
       {/* Daily dialler output and call outcomes */}
       <CallActivityChart data={callActivity} />
+
+      <WeeklyDealsChart weeks={bucketDealWeeks(data.createdDeals)} />
 
       <MeetingsBookedChart data={meetings} />
 

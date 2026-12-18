@@ -16,6 +16,8 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ArrowRight } from "lucide-react";
 import { formatCurrency, formatMonth } from "@/lib/utils";
+import type { DealWeek } from "@/components/dashboard/weekly-deals-chart";
+import { MEETING_KIND_LABEL, type MeetingKind } from "@/lib/analytics/conversation-kind-labels";
 
 
 interface DealItem {
@@ -45,12 +47,19 @@ export interface SalesPersonSummary {
   signed: number | null;
   signingTarget: number | null;
   activityWeeks: { label: string; calls: number; emails: number }[];
+  dealWeeks: DealWeek[];
   meetingDays: {
     label: string;
     booked: number;
-    meetings: { client: string | null; scheduledFor: string | null }[];
+    netNew: number;
+    reengage: number;
+    meetings: { client: string | null; scheduledFor: string | null; kind: MeetingKind }[];
   }[];
 }
+
+/** Row key for one person's share of a split series. */
+const splitKey = (name: string, kind: "net_new" | "reengage") =>
+  `${name} · ${kind === "net_new" ? "Net new" : "Re-engage"}`;
 
 // One hue per person, fixed by position so a filter never repaints the others.
 const SERIES = ["#ea580c", "#0d9488", "#7c3aed", "#b45309"];
@@ -89,12 +98,16 @@ export function SalesTeamView({ people, range }: { people: SalesPersonSummary[];
   const dealsData = monthsOf("dealsCreatedPerMonth");
 
   // Both people are bucketed over the same window, so the day labels line up.
+  // Each row carries the person's total plus the net new / re-engage split.
   const meetingData = () => {
     const labels = [...new Set(people.flatMap((p) => p.meetingDays.map((d) => d.label)))];
     return labels.map((label) => {
       const row: Record<string, string | number> = { label };
       for (const p of shown) {
-        row[p.name] = p.meetingDays.find((d) => d.label === label)?.booked ?? 0;
+        const d = p.meetingDays.find((x) => x.label === label);
+        row[p.name] = d?.booked ?? 0;
+        row[splitKey(p.name, "net_new")] = d?.netNew ?? 0;
+        row[splitKey(p.name, "reengage")] = d?.reengage ?? 0;
       }
       return row;
     });
@@ -108,6 +121,20 @@ export function SalesTeamView({ people, range }: { people: SalesPersonSummary[];
       const row: Record<string, string | number> = { label };
       for (const p of shown) {
         row[p.name] = p.activityWeeks.find((w) => w.label === label)?.[key] ?? 0;
+      }
+      return row;
+    });
+  };
+
+  const dealWeekData = () => {
+    const labels = [...new Set(people.flatMap((p) => p.dealWeeks.map((w) => w.label)))];
+    return labels.map((label) => {
+      const row: Record<string, string | number> = { label };
+      for (const p of shown) {
+        const w = p.dealWeeks.find((x) => x.label === label);
+        row[p.name] = (w?.netNew ?? 0) + (w?.reengage ?? 0);
+        row[splitKey(p.name, "net_new")] = w?.netNew ?? 0;
+        row[splitKey(p.name, "reengage")] = w?.reengage ?? 0;
       }
       return row;
     });
@@ -214,14 +241,30 @@ export function SalesTeamView({ people, range }: { people: SalesPersonSummary[];
       />
 
       <TeamChart
+        title="Deals created per week"
+        note="Weekly, last 12 weeks, by the Monday of the week the deal was entered. Solid is net new; faded is re-engage, a company we'd had a real conversation with over 30 days before."
+        data={dealWeekData()}
+        people={shown}
+        colourOf={colourOf}
+        split
+        itemsOf={(p, label) =>
+          (p.dealWeeks.find((w) => w.label === label)?.deals ?? []).map((d) => ({
+            primary: `${d.name} · ${MEETING_KIND_LABEL[d.kind]}`,
+            secondary: d.amount ? formatCurrency(d.amount) : "no amount yet",
+          }))
+        }
+      />
+
+      <TeamChart
         title="Meetings booked"
-        note="Daily, last 30 days — counted on the day the meeting was booked, not the day it happens."
+        note="Daily, last 30 days, on the day the meeting was booked. Solid is net new, faded is re-engage; follow-ups and kick-offs aren't counted but are listed when you click."
         data={meetingData()}
         people={shown}
         colourOf={colourOf}
+        split
         itemsOf={(p, label) =>
           (p.meetingDays.find((d) => d.label === label)?.meetings ?? []).map((m) => ({
-            primary: m.client ?? "No client attached",
+            primary: `${m.client ?? "No company attached"} · ${MEETING_KIND_LABEL[m.kind]}`,
             secondary: fmtWhen(m.scheduledFor),
           }))
         }
@@ -264,6 +307,7 @@ function TeamChart({
   colourOf,
   itemsOf,
   money = false,
+  split = false,
 }: {
   title: string;
   note: string;
@@ -273,6 +317,8 @@ function TeamChart({
   /** The records behind one person's bar. Omitted where only counts are synced. */
   itemsOf?: (person: SalesPersonSummary, label: string) => DrillItem[];
   money?: boolean;
+  /** Stack each person's bar as net new (solid) over re-engage (faded). */
+  split?: boolean;
 }) {
   // Clicking a bar opens that period for everyone, so the comparison stays the
   // point — the per-person boards are where a single person's detail lives.
@@ -309,22 +355,49 @@ function TeamChart({
               <XAxis dataKey="label" tickLine={false} axisLine={false} fontSize={12} />
               <YAxis tickFormatter={fmt} tickLine={false} axisLine={false} fontSize={12} width={54} />
               <Tooltip formatter={(v) => (money ? formatCurrency(Number(v ?? 0)) : String(v ?? 0))} />
-              {people.map((p) => (
-                <Bar
-                  key={p.slug}
-                  dataKey={p.name}
-                  fill={colourOf(p.slug)}
-                  radius={[4, 4, 0, 0]}
-                  maxBarSize={34}
-                  minPointSize={2}
-                  cursor="pointer"
-                  onClick={(bar) => {
-                    const label = (bar as unknown as { payload?: { label?: string } })?.payload?.label;
-                    const row = data.find((d) => d.label === label);
-                    if (row) setPeriod(row);
-                  }}
-                />
-              ))}
+              {people.flatMap((p) => {
+                const open = (bar: unknown) => {
+                  const label = (bar as { payload?: { label?: string } })?.payload?.label;
+                  const row = data.find((d) => d.label === label);
+                  if (row) setPeriod(row);
+                };
+                if (!split) {
+                  return [
+                    <Bar
+                      key={p.slug}
+                      dataKey={p.name}
+                      fill={colourOf(p.slug)}
+                      radius={[4, 4, 0, 0]}
+                      maxBarSize={34}
+                      minPointSize={2}
+                      cursor="pointer"
+                      onClick={open}
+                    />,
+                  ];
+                }
+                return [
+                  <Bar
+                    key={`${p.slug}-new`}
+                    dataKey={splitKey(p.name, "net_new")}
+                    stackId={p.slug}
+                    fill={colourOf(p.slug)}
+                    maxBarSize={34}
+                    cursor="pointer"
+                    onClick={open}
+                  />,
+                  <Bar
+                    key={`${p.slug}-re`}
+                    dataKey={splitKey(p.name, "reengage")}
+                    stackId={p.slug}
+                    fill={colourOf(p.slug)}
+                    fillOpacity={0.4}
+                    radius={[4, 4, 0, 0]}
+                    maxBarSize={34}
+                    cursor="pointer"
+                    onClick={open}
+                  />,
+                ];
+              })}
             </BarChart>
           </ResponsiveContainer>
         </div>
@@ -359,6 +432,10 @@ function TeamChart({
                         {p.name}
                       </Link>
                       <span className="tabular-nums font-medium">
+                        {split &&
+                          `${Number(period[splitKey(p.name, "net_new")] ?? 0)} net new · ${Number(
+                            period[splitKey(p.name, "reengage")] ?? 0
+                          )} re-engage · `}
                         {money
                           ? formatCurrency(Number(period[p.name] ?? 0))
                           : Number(period[p.name] ?? 0).toLocaleString()}

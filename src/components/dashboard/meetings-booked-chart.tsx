@@ -13,8 +13,10 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { CalendarCheck } from "lucide-react";
 import type { MeetingsBooked, MeetingDay } from "@/lib/analytics/meetings-booked";
+import { MEETING_KIND_LABEL, KIND_COLOUR } from "@/lib/analytics/conversation-kind-labels";
 
-const BOOKED = "#0d9488";
+const NET_NEW = KIND_COLOUR.net_new;
+const REENGAGE = KIND_COLOUR.reengage;
 
 type Grain = "day" | "week" | "month";
 
@@ -64,8 +66,10 @@ function aggregate(days: MeetingsBooked["days"], grain: Grain): MeetingsBooked["
       key = `${monday.getFullYear()}-${String(monday.getMonth() + 1).padStart(2, "0")}-${String(monday.getDate()).padStart(2, "0")}`;
       label = `${monday.getDate()} ${MONTHS[monday.getMonth()]}`;
     }
-    const b = out.get(key) ?? { date: key, label, booked: 0, meetings: [] };
+    const b = out.get(key) ?? { date: key, label, booked: 0, netNew: 0, reengage: 0, meetings: [] };
     b.booked += d.booked;
+    b.netNew += d.netNew;
+    b.reengage += d.reengage;
     b.meetings = [...b.meetings, ...d.meetings];
     out.set(key, b);
   }
@@ -94,6 +98,9 @@ export function MeetingsBookedChart({ data }: { data: MeetingsBooked }) {
 
   const days = aggregate(data.days.slice(-range), grain);
   const total = days.reduce((s, d) => s + d.booked, 0);
+  const netNew = days.reduce((s, d) => s + d.netNew, 0);
+  const reengage = days.reduce((s, d) => s + d.reengage, 0);
+  const notCounted = days.reduce((s, d) => s + d.meetings.length - d.booked, 0);
   const activeDays = days.filter((d) => d.booked > 0).length;
   const step = Math.max(1, Math.ceil(days.length / 15));
   const ticks = days.filter((_, i) => i % step === 0).map((d) => d.label);
@@ -135,15 +142,26 @@ export function MeetingsBookedChart({ data }: { data: MeetingsBooked }) {
           </div>
         </div>
         <p className="text-muted-foreground text-sm mt-1">
-          Counted on the day the meeting was booked, not the day it happens — a meeting set today
-          for next month is today&apos;s work. Click a {unit} to see who was booked in.
+          Counted on the day the meeting was booked, not the day it happens. Net new is a company
+          with no real conversation before; re-engage is one last spoken to over 30 days earlier.
+          Follow-ups (another meeting with the same company in the last 90 days) and kick-offs are
+          not counted. Click a {unit} to see every meeting, counted or not.
         </p>
         <div className="flex flex-wrap gap-x-6 gap-y-1 mt-3 text-sm">
           <span>
             <span className="text-2xl font-semibold tabular-nums">{total}</span>
             <span className="text-muted-foreground ml-2">booked</span>
           </span>
+          <span className="self-end inline-flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-sm" style={{ background: NET_NEW }} aria-hidden />
+            {netNew} net new
+          </span>
+          <span className="self-end inline-flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-sm" style={{ background: REENGAGE }} aria-hidden />
+            {reengage} re-engage
+          </span>
           <span className="self-end text-muted-foreground">
+            {notCounted > 0 && `${notCounted} follow-up/kick-off not counted · `}
             {data.upcoming} still ahead
             {activeDays > 0 && ` · ${(total / activeDays).toFixed(1)} per active ${unit}`}
           </span>
@@ -157,15 +175,31 @@ export function MeetingsBookedChart({ data }: { data: MeetingsBooked }) {
             <YAxis tick={{ fontSize: 11 }} tickLine={false} axisLine={false} allowDecimals={false} width={32} />
             <Tooltip
               cursor={{ fill: "currentColor", fillOpacity: 0.06 }}
-              formatter={(v) => [`${v ?? 0} booked`, ""]}
+              formatter={(v, name) => [String(v ?? 0), name === "netNew" ? "Net new" : "Re-engage"]}
               contentStyle={{ fontSize: 12, borderRadius: 8, border: "1px solid #e5e7eb" }}
             />
             <Bar
-              dataKey="booked"
-              fill={BOOKED}
+              dataKey="netNew"
+              stackId="booked"
+              fill={NET_NEW}
+              maxBarSize={34}
+              radius={[0, 0, 0, 0]}
+              cursor="pointer"
+              onClick={(bar) => {
+                const key = (bar as unknown as { payload?: { date?: string } })?.payload?.date;
+                // The AGGREGATED buckets, not the raw daily ones: at week or
+                // month grain the key is a period ("2026-11"), which never
+                // matches a daily date, so clicking did nothing.
+                const d = days.find((x) => x.date === key);
+                if (d) setSelected(d);
+              }}
+            />
+            <Bar
+              dataKey="reengage"
+              stackId="booked"
+              fill={REENGAGE}
               maxBarSize={34}
               radius={[3, 3, 0, 0]}
-              minPointSize={2}
               cursor="pointer"
               onClick={(bar) => {
                 const key = (bar as unknown as { payload?: { date?: string } })?.payload?.date;
@@ -186,7 +220,9 @@ export function MeetingsBookedChart({ data }: { data: MeetingsBooked }) {
                 {selected.label}
                 <span className="text-muted-foreground font-normal">
                   {" "}
-                  · {selected.booked} meeting{selected.booked === 1 ? "" : "s"}
+                  · {selected.booked} counted
+                  {selected.meetings.length > selected.booked &&
+                    ` · ${selected.meetings.length - selected.booked} not counted`}
                 </span>
               </p>
               <button
@@ -199,7 +235,15 @@ export function MeetingsBookedChart({ data }: { data: MeetingsBooked }) {
             <ul className="mt-3 space-y-1 text-sm">
               {selected.meetings.map((m) => (
                 <li key={m.id} className="flex justify-between gap-4">
-                  <span className="font-medium">{m.client ?? "No client attached"}</span>
+                  <span className={m.kind === "net_new" || m.kind === "reengage" ? "font-medium" : "text-muted-foreground"}>
+                    {m.client ?? "No company attached"}
+                    <span
+                      className="ml-2 text-xs"
+                      style={{ color: m.kind === "net_new" ? NET_NEW : m.kind === "reengage" ? REENGAGE : undefined }}
+                    >
+                      {MEETING_KIND_LABEL[m.kind]}
+                    </span>
+                  </span>
                   <span className="text-muted-foreground shrink-0">
                     {when(m.scheduledFor)} · {m.outcome ?? (m.upcoming ? "upcoming" : "held")}
                   </span>
