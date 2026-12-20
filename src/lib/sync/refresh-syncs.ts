@@ -544,10 +544,16 @@ export async function syncHubspotActivity(): Promise<{ calls: number; emails: nu
   // activities deleted in HubSpot for free. The length guard is load-bearing:
   // a transient empty fetch must never wipe the table.
   if (allRows.length > 0) {
-    await db.$transaction([
-      db.hubspotActivity.deleteMany({ where: { ownerId: { in: TRACKED_ACTIVITY_OWNERS } } }),
-      db.hubspotActivity.createMany({ data: allRows, skipDuplicates: true }),
-    ]);
+    // ~8,500 rows take several seconds to write to the Seoul-hosted DB, past
+    // Prisma's 5s default — the replace rolled back from a laptop in AU. The
+    // whole replace still lands or nothing does.
+    await db.$transaction(
+      async (tx) => {
+        await tx.hubspotActivity.deleteMany({ where: { ownerId: { in: TRACKED_ACTIVITY_OWNERS } } });
+        await tx.hubspotActivity.createMany({ data: allRows, skipDuplicates: true });
+      },
+      { timeout: 60_000, maxWait: 10_000 }
+    );
   }
 
   return { calls: counts.call ?? 0, emails: counts.email ?? 0, meetings: counts.meeting ?? 0 };
