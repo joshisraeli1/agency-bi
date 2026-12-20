@@ -18,10 +18,15 @@ import { db } from "@/lib/db";
  * The rules, in order:
  *  - kickoff:   the title says kick-off/onboarding. A won client, not a sale.
  *  - follow_up: another meeting with the same company in the 90 days before.
- *  - reengage:  a two-way conversation with the company (a meeting, a reply,
- *               a call that reached someone, a deal) more than 30 days before.
- *               Outbound email and unanswered dials never count — every cold
- *               prospect has those.
+ *  - reengage:  real history with the company, judged at COMPANY level for
+ *               everyone — a company Michael spoke to and Xavier later books
+ *               is a re-engagement for Xavier too. Real history means:
+ *                 · a meeting, a connected call or a deal more than 30 days
+ *                   before; or
+ *                 · a reply received more than 90 days before. A recent reply
+ *                   is usually the cold reply that led to this booking.
+ *               Outbound email and calls with no outcome recorded (mostly
+ *               unanswered dials) never count — every cold prospect has those.
  *  - net_new:   everything else, including a cold prospect who replied or took
  *               a call in the weeks leading up to the booking.
  */
@@ -34,6 +39,8 @@ export const COUNTED_KINDS: ReadonlySet<string> = new Set(["net_new", "reengage"
 const DAY = 24 * 60 * 60 * 1000;
 const FOLLOW_UP_WINDOW = 90 * DAY;
 const REENGAGE_GAP = 30 * DAY;
+const REPLY_GAP = 90 * DAY;
+const CONVERSATION_OUTCOMES = new Set(["Connected", "Meeting booked"]);
 
 export interface ActivityInput {
   id: string;
@@ -42,6 +49,8 @@ export interface ActivityInput {
   domain: string | null;
   clientName: string | null;
   kickoff: boolean | null;
+  /** Calls: the disposition label. Only a call that reached someone counts as history. */
+  outcome?: string | null;
 }
 
 export interface DealInput {
@@ -88,7 +97,8 @@ export function classifyConversations(
   };
 
   // Every two-way touch, by company, oldest first.
-  type Touch = { at: number; meeting: boolean; id: string };
+  // `gap` is how old this touch must be to make a later meeting a re-engagement.
+  type Touch = { at: number; meeting: boolean; id: string; gap: number };
   const touches = new Map<string, Touch[]>();
   const add = (key: string | null, t: Touch) => {
     if (!key) return;
@@ -102,13 +112,19 @@ export function classifyConversations(
     // is the test; meetings always count.
     const key = a.type === "meeting" ? keyOf(a.domain, a.clientName) : a.domain;
     if (a.type === "meeting") meetingKeys.set(a.id, key);
-    if (a.type === "meeting" || a.domain) add(key, { at: a.at.getTime(), meeting: a.type === "meeting", id: a.id });
+    if (a.type === "meeting") {
+      add(key, { at: a.at.getTime(), meeting: true, id: a.id, gap: REENGAGE_GAP });
+    } else if (a.type === "call" && a.domain && CONVERSATION_OUTCOMES.has(a.outcome ?? "")) {
+      add(key, { at: a.at.getTime(), meeting: false, id: a.id, gap: REENGAGE_GAP });
+    } else if (a.type === "email" && a.domain) {
+      add(key, { at: a.at.getTime(), meeting: false, id: a.id, gap: REPLY_GAP });
+    }
   }
   const dealKeys = new Map<string, string | null>();
   for (const d of deals) {
     const key = keyOf(d.domain, d.companyName, d.name);
     dealKeys.set(d.id, key);
-    if (d.at) add(key, { at: d.at.getTime(), meeting: false, id: d.id });
+    if (d.at) add(key, { at: d.at.getTime(), meeting: false, id: d.id, gap: REENGAGE_GAP });
   }
 
   const meetingKind = new Map<string, MeetingKind>();
@@ -128,7 +144,7 @@ export function classifyConversations(
       meetingKind.set(a.id, "follow_up");
       continue;
     }
-    const reengage = history.some((t) => t.at < at - REENGAGE_GAP);
+    const reengage = history.some((t) => t.id !== a.id && t.at < at - t.gap);
     meetingKind.set(a.id, reengage ? "reengage" : "net_new");
   }
 
@@ -141,7 +157,7 @@ export function classifyConversations(
     }
     const at = d.at.getTime();
     const history = touches.get(key) ?? [];
-    dealKind.set(d.id, history.some((t) => t.id !== d.id && t.at < at - REENGAGE_GAP) ? "reengage" : "net_new");
+    dealKind.set(d.id, history.some((t) => t.id !== d.id && t.at < at - t.gap) ? "reengage" : "net_new");
   }
 
   return { meetingKind, dealKind };
@@ -152,7 +168,7 @@ export const getConversationKinds = cache(async () => {
   const [activities, deals] = await Promise.all([
     db.hubspotActivity.findMany({
       where: { OR: [{ type: "meeting" }, { domain: { not: null } }] },
-      select: { id: true, type: true, timestamp: true, domain: true, clientName: true, kickoff: true },
+      select: { id: true, type: true, timestamp: true, domain: true, clientName: true, kickoff: true, outcome: true },
     }),
     db.hubspotDeal.findMany({
       select: { id: true, createDate: true, domain: true, name: true, companyName: true },
