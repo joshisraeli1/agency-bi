@@ -112,7 +112,7 @@ export function MeetingsBookedChart({ data }: { data: MeetingsBooked }) {
         <div className="flex items-start justify-between gap-3">
           <CardTitle className="flex items-center gap-2 text-base">
             <CalendarCheck className="h-4 w-4" />
-            Meetings Booked
+            Meetings Scheduled
           </CardTitle>
           <div className="flex items-center gap-2 shrink-0">
             <div className="flex items-center rounded-md border">
@@ -142,7 +142,8 @@ export function MeetingsBookedChart({ data }: { data: MeetingsBooked }) {
           </div>
         </div>
         <p className="text-muted-foreground text-sm mt-1">
-          Counted on the day the meeting was booked, not the day it happens. Net new is a company
+          From the calendar — a secondary view; deals created is the headline measure. Counted on
+          the day the meeting was booked, not the day it happens. Net new is a company
           with no real conversation before; re-engage is one last spoken to over 30 days earlier.
           Follow-ups (another meeting with the same company in the last 90 days) and kick-offs are
           not counted. Click a {unit} to see every meeting, counted or not.

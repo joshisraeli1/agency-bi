@@ -67,6 +67,9 @@ export function SalesPersonBoard({
         dealsCreated12moDeals={data.dealsCreated12moDeals}
       />
 
+      {/* The north star: deals created each week, net new vs re-engage. */}
+      <WeeklyDealsChart weeks={bucketDealWeeks(data.createdDeals)} />
+
       <MichaelGoals goals={data.goals} progress={data.progress} />
 
       <MichaelCharts
@@ -84,8 +87,6 @@ export function SalesPersonBoard({
 
       {/* Daily dialler output and call outcomes */}
       <CallActivityChart data={callActivity} />
-
-      <WeeklyDealsChart weeks={bucketDealWeeks(data.createdDeals)} />
 
       <MeetingsBookedChart data={meetings} />
 

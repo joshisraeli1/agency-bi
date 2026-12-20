@@ -92,7 +92,9 @@ export default async function SalesPage({
           ? commission.pipelineValue
           : Math.round(sales.pipeline.reduce((s, x) => s + x.value, 0)),
         window: {
-          dealsCreated: sales.createdDealDates.filter((d) => new Date(d) >= since).length,
+          dealsCreated: sales.createdDeals.filter((d) => new Date(d.createdAt) >= since).length,
+          dealsNetNew: sales.createdDeals.filter((d) => new Date(d.createdAt) >= since && d.kind === "net_new").length,
+          dealsReengage: sales.createdDeals.filter((d) => new Date(d.createdAt) >= since && d.kind === "reengage").length,
           meetings: windowMeetings.filter((m) => COUNTED_KINDS.has(kinds.meetingKind.get(m.id) ?? "net_new")).length,
           calls: countOf("call"),
           emails: countOf("email"),
