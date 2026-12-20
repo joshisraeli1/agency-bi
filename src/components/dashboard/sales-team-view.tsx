@@ -39,7 +39,7 @@ export interface SalesPersonSummary {
   lifetimeRevenue: number;
   activeDealCount: number;
   pipelineValue: number;
-  window: { dealsCreated: number; meetings: number; calls: number; emails: number };
+  window: { dealsCreated: number; dealsNetNew: number; dealsReengage: number; meetings: number; calls: number; emails: number };
   newRevenueDealsByLabel: Record<string, DealItem[]>;
   createdDealsByLabel: Record<string, DealItem[]>;
   newRevenuePerMonth: { month: string; value: number }[];
@@ -203,9 +203,13 @@ export function SalesTeamView({ people, range }: { people: SalesPersonSummary[];
               <div className="grid grid-cols-2 gap-x-6 gap-y-3 mt-4 text-sm">
                 <Stat label="Recurring revenue" value={formatCurrency(p.currentMrr)} />
                 <Stat label="Pipeline" value={formatCurrency(p.pipelineValue)} />
-                <Stat label={`Deals created · ${rangeLabel}`} value={String(p.window.dealsCreated)} />
+                <Stat
+                  label={`Deals created · ${rangeLabel}`}
+                  value={String(p.window.dealsCreated)}
+                  note={`${p.window.dealsNetNew} net new · ${p.window.dealsReengage} re-engage`}
+                />
                 <Stat label="Active deals" value={String(p.activeDealCount)} />
-                <Stat label={`Meetings · ${rangeLabel}`} value={String(p.window.meetings)} />
+                <Stat label={`Meetings scheduled · ${rangeLabel}`} value={String(p.window.meetings)} />
                 <Stat label={`Calls · ${rangeLabel}`} value={p.window.calls.toLocaleString()} />
                 <Stat label={`Emails · ${rangeLabel}`} value={p.window.emails.toLocaleString()} />
                 {p.signed !== null && (
@@ -220,6 +224,21 @@ export function SalesTeamView({ people, range }: { people: SalesPersonSummary[];
           </Card>
         ))}
       </div>
+
+      <TeamChart
+        title="Deals created per week — the north star"
+        note="Weekly, last 12 weeks, by the Monday of the week the deal was entered. Solid is net new; faded is re-engage, a company we'd had a real conversation with over 30 days before."
+        data={dealWeekData()}
+        people={shown}
+        colourOf={colourOf}
+        split
+        itemsOf={(p, label) =>
+          (p.dealWeeks.find((w) => w.label === label)?.deals ?? []).map((d) => ({
+            primary: `${d.name} · ${MEETING_KIND_LABEL[d.kind]}`,
+            secondary: d.amount ? formatCurrency(d.amount) : "no amount yet",
+          }))
+        }
+      />
 
       <TeamChart
         title="New revenue won"
@@ -241,23 +260,8 @@ export function SalesTeamView({ people, range }: { people: SalesPersonSummary[];
       />
 
       <TeamChart
-        title="Deals created per week"
-        note="Weekly, last 12 weeks, by the Monday of the week the deal was entered. Solid is net new; faded is re-engage, a company we'd had a real conversation with over 30 days before."
-        data={dealWeekData()}
-        people={shown}
-        colourOf={colourOf}
-        split
-        itemsOf={(p, label) =>
-          (p.dealWeeks.find((w) => w.label === label)?.deals ?? []).map((d) => ({
-            primary: `${d.name} · ${MEETING_KIND_LABEL[d.kind]}`,
-            secondary: d.amount ? formatCurrency(d.amount) : "no amount yet",
-          }))
-        }
-      />
-
-      <TeamChart
-        title="Meetings booked"
-        note="Daily, last 30 days, on the day the meeting was booked. Solid is net new, faded is re-engage; follow-ups and kick-offs aren't counted but are listed when you click."
+        title="Meetings scheduled"
+        note="From the calendar, secondary to deals created. Daily, last 30 days, on the day the meeting was booked. Solid is net new, faded is re-engage; follow-ups and kick-offs aren't counted but are listed when you click."
         data={meetingData()}
         people={shown}
         colourOf={colourOf}

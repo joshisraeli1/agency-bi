@@ -5,6 +5,7 @@ import { getMichaelSalesData } from "@/lib/analytics/michael-sales";
 import { getSalesActivity } from "@/lib/analytics/sales-activity";
 import { getCallActivity } from "@/lib/analytics/call-activity";
 import { getMeetingsBooked } from "@/lib/analytics/meetings-booked";
+import { bucketDealWeeks } from "@/lib/analytics/deal-weeks";
 import { getCommissionSales } from "@/lib/analytics/commission-sales";
 import { CommissionSalesView } from "@/components/dashboard/commission-sales-view";
 import { SalesPersonBoard } from "@/components/dashboard/sales-person-board";
@@ -41,14 +42,16 @@ export default async function SalesPersonPage({
   const person = requested;
 
   if (person.goalModel === "commission") {
-    const [commission, activity, calls, meetings] = await Promise.all([
+    const [commission, activity, calls, meetings, sales] = await Promise.all([
       getCommissionSales(person),
       getSalesActivity(52, person.ownerId),
       getCallActivity(90, person.ownerId),
       getMeetingsBooked(365, person.ownerId),
+      getMichaelSalesData(person.ownerId, person.name),
     ]);
     return (
       <CommissionSalesView
+        dealWeeks={bucketDealWeeks(sales.createdDeals)}
         data={commission}
         activity={activity}
         callActivity={calls}

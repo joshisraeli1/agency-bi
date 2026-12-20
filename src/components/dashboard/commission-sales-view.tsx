@@ -20,6 +20,7 @@ import { formatCurrency } from "@/lib/utils";
 import { SalesActivityCharts } from "@/components/dashboard/sales-activity-charts";
 import { CallActivityChart } from "@/components/dashboard/call-activity-chart";
 import { MeetingsBookedChart } from "@/components/dashboard/meetings-booked-chart";
+import { WeeklyDealsChart, type DealWeek } from "@/components/dashboard/weekly-deals-chart";
 import type { CommissionSales, CommissionMonth } from "@/lib/analytics/commission-sales";
 import type { SalesActivity } from "@/lib/analytics/sales-activity";
 import type { CallActivity } from "@/lib/analytics/call-activity";
@@ -57,11 +58,13 @@ const asDate = (d: Date | string) =>
   new Date(d).toLocaleDateString("en-AU", { day: "numeric", month: "short", year: "numeric" });
 
 export function CommissionSalesView({
+  dealWeeks,
   data,
   activity,
   callActivity,
   meetings,
 }: {
+  dealWeeks: DealWeek[];
   data: CommissionSales;
   activity: SalesActivity;
   callActivity: CallActivity;
@@ -143,9 +146,12 @@ export function CommissionSalesView({
         />
       </div>
 
-      {/* Meetings are the leading indicator and what he is paid per, so they
-          lead the board. Outside the not-started guard too — he was booking
-          meetings before the commission year opened. */}
+      {/* Deals created are the north star: one deal per real new conversation,
+          split net new / re-engage. The calendar view follows as a secondary
+          measure. Both sit outside the not-started guard — he was booking
+          before the commission year opened. */}
+      <WeeklyDealsChart weeks={dealWeeks} />
+
       <MeetingsBookedChart data={meetings} />
 
       {data.notStarted && (
