@@ -156,12 +156,10 @@ export function CommissionSalesView({
       </div>
 
       {/* Deals created are the north star: one deal per real new conversation,
-          split net new / re-engage. The calendar view follows as a secondary
-          measure. Both sit outside the not-started guard — he was booking
-          before the commission year opened. */}
+          split net new / re-engage. It sits outside the not-started guard — he
+          was booking before the commission year opened. Meetings booked is
+          secondary and sits at the bottom. */}
       <DealsCreatedChart deals={createdDeals} grain={grain} />
-
-      <MeetingsBookedChart meetings={meetings.days.flatMap((d) => d.meetings)} upcoming={meetings.upcoming} grain={grain} />
 
       {data.notStarted && (
         <Card>
@@ -366,6 +364,9 @@ export function CommissionSalesView({
       <SalesActivityCharts weeks={activity.weeks} />
 
       <CallActivityChart data={callActivity} />
+
+      {/* Secondary to deals created, so it sits below the activity charts. */}
+      <MeetingsBookedChart meetings={meetings.days.flatMap((d) => d.meetings)} upcoming={meetings.upcoming} grain={grain} />
 
       <Card>
         <CardHeader>

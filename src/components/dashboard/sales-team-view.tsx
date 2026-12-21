@@ -261,22 +261,6 @@ export function SalesTeamView({
       />
 
       <TeamChart
-        key={`meetings-${grain}`}
-        title="Meetings booked"
-        note={`${GRAIN_WINDOW_LABEL[grain]}, on the day the meeting was booked. Net new and re-engage together, each company counted once per ${unit} — solid is net new, faded is re-engage. Follow-ups and kick-offs aren't counted but are listed when you click.`}
-        data={splitData(meetingBuckets)}
-        people={shown}
-        colourOf={colourOf}
-        split
-        itemsOf={(p, key) =>
-          (meetingBuckets.get(p.slug)?.find((b) => b.key === key)?.meetings ?? []).map((m) => ({
-            primary: `${m.client ?? "Company unknown"} · ${MEETING_KIND_LABEL[m.kind]}`,
-            secondary: fmtWhen(m.scheduledFor),
-          }))
-        }
-      />
-
-      <TeamChart
         title="New revenue won"
         note="Monthly, ex-GST. Each person's own board carries their targets — the two are measured on different things, so no target is drawn here."
         data={revenueData}
@@ -300,6 +284,22 @@ export function SalesTeamView({
         data={activityData("emails")}
         people={shown}
         colourOf={colourOf}
+      />
+
+      <TeamChart
+        key={`meetings-${grain}`}
+        title="Meetings booked"
+        note={`${GRAIN_WINDOW_LABEL[grain]}, on the day the meeting was booked. Net new and re-engage together, each company counted once per ${unit} — solid is net new, faded is re-engage. Follow-ups and kick-offs aren't counted but are listed when you click.`}
+        data={splitData(meetingBuckets)}
+        people={shown}
+        colourOf={colourOf}
+        split
+        itemsOf={(p, key) =>
+          (meetingBuckets.get(p.slug)?.find((b) => b.key === key)?.meetings ?? []).map((m) => ({
+            primary: `${m.client ?? "Company unknown"} · ${MEETING_KIND_LABEL[m.kind]}`,
+            secondary: fmtWhen(m.scheduledFor),
+          }))
+        }
       />
     </div>
   );
