@@ -112,7 +112,10 @@ const NON_COMPANY_DOMAINS = new Set([
 async function loadContactDomains(
   object: "meetings" | "calls" | "emails" | "deals",
   ids: string[],
-  token: string
+  token: string,
+  /** Filled, if given, with the "Company name" typed on the first contact that
+   *  has one — the company of a meeting nobody linked to a company record. */
+  companies?: Map<string, string>
 ): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   if (ids.length === 0) return out;
@@ -130,13 +133,16 @@ async function loadContactDomains(
     }
     const contactIds = [...new Set([...contactsByObject.values()].flat())];
     const domainByContact = new Map<string, string>();
+    const companyByContact = new Map<string, string>();
     for (let i = 0; i < contactIds.length; i += 100) {
       const res = await hubspotPost<{ results?: { id: string; properties: Record<string, string | null> }[] }>(
         "/crm/v3/objects/contacts/batch/read",
-        { inputs: contactIds.slice(i, i + 100).map((id) => ({ id })), properties: ["email"] },
+        { inputs: contactIds.slice(i, i + 100).map((id) => ({ id })), properties: ["email", "company"] },
         token
       );
       for (const c of res.results ?? []) {
+        const company = c.properties?.company?.trim();
+        if (company) companyByContact.set(c.id, company);
         const domain = c.properties?.email?.split("@")[1]?.trim().toLowerCase().replace(/^www\./, "");
         if (domain && !NON_COMPANY_DOMAINS.has(domain)) domainByContact.set(c.id, domain);
       }
@@ -144,6 +150,8 @@ async function loadContactDomains(
     for (const [objectId, contacts] of contactsByObject) {
       const domain = contacts.map((c) => domainByContact.get(c)).find(Boolean);
       if (domain) out.set(objectId, domain);
+      const company = contacts.map((c) => companyByContact.get(c)).find(Boolean);
+      if (company && companies) companies.set(objectId, company);
     }
   } catch {
     // A missing domain degrades classification; it must never fail a sync.
@@ -493,7 +501,15 @@ export async function syncHubspotActivity(): Promise<{ calls: number; emails: nu
       const label = p.hs_call_disposition ? outcomeLabels.get(p.hs_call_disposition) : null;
       return !p.hs_call_disposition || label === "Connected" || label === "Meeting booked";
     });
-    const domains = await loadContactDomains(source.object, conversational.map((r) => r.id), token);
+    // A meeting with no company record or deal is named from its contact's
+    // "Company name" field, when someone filled it in.
+    const contactCompanies = new Map<string, string>();
+    const domains = await loadContactDomains(
+      source.object,
+      conversational.map((r) => r.id),
+      token,
+      source.type === "meeting" ? contactCompanies : undefined
+    );
 
     const rows = results
       .map((r) => {
@@ -526,7 +542,7 @@ export async function syncHubspotActivity(): Promise<{ calls: number; emails: nu
           outcome: p.hs_call_disposition
             ? outcomeLabels.get(p.hs_call_disposition) ?? null
             : p.hs_meeting_outcome ?? null,
-          clientName: meetingCompanies.get(r.id) ?? null,
+          clientName: meetingCompanies.get(r.id) ?? contactCompanies.get(r.id) ?? null,
           domain: domains.get(r.id) ?? null,
           // Read from the title, but only the yes/no is kept — never the title.
           kickoff: source.type === "meeting" ? isKickoffTitle(p.hs_meeting_title) : null,
