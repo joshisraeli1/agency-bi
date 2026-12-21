@@ -76,10 +76,8 @@ export function SalesPersonBoard({
         dealsCreated12moDeals={data.dealsCreated12moDeals}
       />
 
-      {/* The north star: deals created, net new vs re-engage, at the chosen grain.
-          Meetings booked sits right under it, on the same grain. */}
+      {/* The north star: deals created, net new vs re-engage, at the chosen grain. */}
       <DealsCreatedChart deals={data.createdDeals} grain={grain} />
-      <MeetingsBookedChart meetings={meetings.days.flatMap((d) => d.meetings)} upcoming={meetings.upcoming} grain={grain} />
 
       <MichaelGoals goals={data.goals} progress={data.progress} />
 
@@ -98,6 +96,9 @@ export function SalesPersonBoard({
 
       {/* Daily dialler output and call outcomes */}
       <CallActivityChart data={callActivity} />
+
+      {/* Secondary to deals created, so it sits below the activity charts. */}
+      <MeetingsBookedChart meetings={meetings.days.flatMap((d) => d.meetings)} upcoming={meetings.upcoming} grain={grain} />
 
       <MichaelCommissionSection data={data.commission} />
     </div>
