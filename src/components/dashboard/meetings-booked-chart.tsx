@@ -147,7 +147,7 @@ export function MeetingsBookedChart({
               {selected.meetings.map((m) => (
                 <li key={m.id} className="flex justify-between gap-4">
                   <span className={m.kind === "net_new" || m.kind === "reengage" ? "font-medium" : "text-muted-foreground"}>
-                    {m.client ?? "No company attached"}
+                    {m.client ?? "Company unknown"}
                     <span
                       className="ml-2 text-xs"
                       style={{ color: m.kind === "net_new" ? NET_NEW : m.kind === "reengage" ? REENGAGE : undefined }}
@@ -165,8 +165,9 @@ export function MeetingsBookedChart({
               )}
             </ul>
             <p className="text-muted-foreground text-xs mt-3 pt-2 border-t">
-              The company the meeting is attached to in HubSpot. Titles, attendees and notes are
-              not synced.
+              The company the meeting is attached to in HubSpot; where it has none, the company of
+              a deal with the attendees&apos; email domain, or the domain itself. Titles and notes
+              are not synced.
             </p>
           </div>
         )}
