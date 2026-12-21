@@ -7,8 +7,9 @@ import { MichaelCommissionSection } from "@/components/dashboard/michael-commiss
 import { SalesActivityCharts } from "@/components/dashboard/sales-activity-charts";
 import { CallActivityChart } from "@/components/dashboard/call-activity-chart";
 import { MeetingsBookedChart } from "@/components/dashboard/meetings-booked-chart";
-import { WeeklyDealsChart } from "@/components/dashboard/weekly-deals-chart";
-import { bucketDealWeeks } from "@/lib/analytics/deal-weeks";
+import { DealsCreatedChart } from "@/components/dashboard/deals-created-chart";
+import { GrainToggle } from "@/components/dashboard/grain-toggle";
+import type { Grain } from "@/lib/analytics/period-buckets";
 import type { MichaelSalesData } from "@/lib/analytics/michael-sales";
 import type { SalesActivity } from "@/lib/analytics/sales-activity";
 import type { CallActivity } from "@/lib/analytics/call-activity";
@@ -25,11 +26,16 @@ export function SalesPersonBoard({
   activity,
   callActivity,
   meetings,
+  grain,
+  path,
 }: {
   data: MichaelSalesData;
   activity: SalesActivity;
   callActivity: CallActivity;
   meetings: MeetingsBooked;
+  grain: Grain;
+  /** This board's URL, for the Daily / Weekly / Monthly links. */
+  path: string;
 }) {
   const revenueChartData = data.monthlyRevenue.map((m) => ({
     month: formatMonth(m.month),
@@ -51,9 +57,12 @@ export function SalesPersonBoard({
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-3xl font-bold">{data.ownerName}</h1>
-        <p className="text-muted-foreground mt-1">Sales activity · last 24 months</p>
+      <div className="flex items-start justify-between gap-4 flex-wrap">
+        <div>
+          <h1 className="text-3xl font-bold">{data.ownerName}</h1>
+          <p className="text-muted-foreground mt-1">Sales activity · last 24 months</p>
+        </div>
+        <GrainToggle grain={grain} path={path} />
       </div>
 
       <MichaelTiles
@@ -67,8 +76,10 @@ export function SalesPersonBoard({
         dealsCreated12moDeals={data.dealsCreated12moDeals}
       />
 
-      {/* The north star: deals created each week, net new vs re-engage. */}
-      <WeeklyDealsChart weeks={bucketDealWeeks(data.createdDeals)} />
+      {/* The north star: deals created, net new vs re-engage, at the chosen grain.
+          Meetings booked sits right under it, on the same grain. */}
+      <DealsCreatedChart deals={data.createdDeals} grain={grain} />
+      <MeetingsBookedChart meetings={meetings.days.flatMap((d) => d.meetings)} upcoming={meetings.upcoming} grain={grain} />
 
       <MichaelGoals goals={data.goals} progress={data.progress} />
 
@@ -87,8 +98,6 @@ export function SalesPersonBoard({
 
       {/* Daily dialler output and call outcomes */}
       <CallActivityChart data={callActivity} />
-
-      <MeetingsBookedChart data={meetings} />
 
       <MichaelCommissionSection data={data.commission} />
     </div>

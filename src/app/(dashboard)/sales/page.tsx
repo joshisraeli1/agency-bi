@@ -4,7 +4,7 @@ import { SALESPEOPLE, salespersonByEmail } from "@/lib/analytics/salespeople";
 import { getMichaelSalesData } from "@/lib/analytics/michael-sales";
 import { getCommissionSales } from "@/lib/analytics/commission-sales";
 import { getSalesActivity } from "@/lib/analytics/sales-activity";
-import { bucketDealWeeks } from "@/lib/analytics/deal-weeks";
+import { isGrain, type Grain } from "@/lib/analytics/period-buckets";
 import { getConversationKinds, COUNTED_KINDS } from "@/lib/analytics/conversation-kinds";
 import { getMeetingsBooked } from "@/lib/analytics/meetings-booked";
 import { SalesTeamView } from "@/components/dashboard/sales-team-view";
@@ -23,9 +23,10 @@ export const dynamic = "force-dynamic";
 export default async function SalesPage({
   searchParams,
 }: {
-  searchParams: Promise<{ range?: string }>;
+  searchParams: Promise<{ range?: string; by?: string }>;
 }) {
-  const { range: rangeParam } = await searchParams;
+  const { range: rangeParam, by } = await searchParams;
+  const grain: Grain = isGrain(by) ? by : "week";
   const range: RangeKey = RANGES.some((r) => r.key === rangeParam) ? (rangeParam as RangeKey) : "30d";
   const rangeDays = RANGES.find((r) => r.key === range)!.days;
   const since = new Date();
@@ -50,7 +51,7 @@ export default async function SalesPage({
       const [sales, activity, meetings, windowActivity, windowMeetings, kinds] = await Promise.all([
         getMichaelSalesData(p.ownerId, p.name),
         getSalesActivity(52, p.ownerId),
-        getMeetingsBooked(30, p.ownerId),
+        getMeetingsBooked(365, p.ownerId),
         // Counted straight from the activity table so the window is exact to the
         // day — the weekly buckets would round 30 days to whole weeks.
         db.hubspotActivity.groupBy({
@@ -100,9 +101,7 @@ export default async function SalesPage({
           emails: countOf("email"),
         },
         newRevenueDealsByLabel: byLabel(sales.newRevenueDealsByMonth),
-        createdDealsByLabel: byLabel(sales.createdDealsByMonth),
         newRevenuePerMonth: sales.newRevenuePerMonth,
-        dealsCreatedPerMonth: sales.dealsCreatedPerMonth,
         // Last 12 weeks only: outreach is compared week to week, and a year of
         // weekly bars for two people is unreadable.
         activityWeeks: recentWeeks.map((w) => ({
@@ -110,19 +109,13 @@ export default async function SalesPage({
           calls: w.calls ?? 0,
           emails: w.emails ?? 0,
         })),
-        dealWeeks: bucketDealWeeks(sales.createdDeals),
+        createdDeals: sales.createdDeals,
         signed: commission?.signed ?? null,
         signingTarget: commission?.target ?? null,
-        meetingDays: meetings.days.map((d) => ({
-          label: d.label,
-          booked: d.booked,
-          netNew: d.netNew,
-          reengage: d.reengage,
-          meetings: d.meetings.map((m) => ({ client: m.client, scheduledFor: m.scheduledFor, kind: m.kind })),
-        })),
+        meetings: meetings.days.flatMap((d) => d.meetings),
       };
     })
   );
 
-  return <SalesTeamView people={people} range={range} />;
+  return <SalesTeamView people={people} range={range} grain={grain} />;
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   BarChart,
   Bar,
@@ -12,69 +12,18 @@ import {
 } from "recharts";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { CalendarCheck } from "lucide-react";
-import type { MeetingsBooked, MeetingDay } from "@/lib/analytics/meetings-booked";
+import {
+  bucketMeetings,
+  GRAIN_UNIT,
+  GRAIN_WINDOW_LABEL,
+  type BookedMeetingLite,
+  type Grain,
+  type MeetingBucket,
+} from "@/lib/analytics/period-buckets";
 import { MEETING_KIND_LABEL, KIND_COLOUR } from "@/lib/analytics/conversation-kind-labels";
 
 const NET_NEW = KIND_COLOUR.net_new;
 const REENGAGE = KIND_COLOUR.reengage;
-
-type Grain = "day" | "week" | "month";
-
-/** How far back each grain looks, and how it is labelled. A year of daily bars
- *  is unreadable and three months of monthly ones says nothing, so the window
- *  follows the grain rather than being set independently of it. */
-const RANGES: Record<Grain, { value: number; label: string }[]> = {
-  day: [
-    { value: 14, label: "Last 14 days" },
-    { value: 30, label: "Last 30 days" },
-    { value: 90, label: "Last 90 days" },
-  ],
-  week: [
-    { value: 56, label: "Last 8 weeks" },
-    { value: 91, label: "Last 13 weeks" },
-    { value: 182, label: "Last 26 weeks" },
-  ],
-  month: [
-    { value: 182, label: "Last 6 months" },
-    { value: 365, label: "Last 12 months" },
-  ],
-};
-
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-/**
- * Roll daily buckets up to the chosen grain.
- *
- * Buckets are keyed by the period they fall in and keep their meetings, so the
- * drill-down works the same whichever grain is showing — clicking a week opens
- * every meeting booked that week.
- */
-function aggregate(days: MeetingsBooked["days"], grain: Grain): MeetingsBooked["days"] {
-  if (grain === "day") return days;
-  const out = new Map<string, MeetingsBooked["days"][number]>();
-  for (const d of days) {
-    const date = new Date(`${d.date}T00:00:00`);
-    let key: string;
-    let label: string;
-    if (grain === "month") {
-      key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
-      label = `${MONTHS[date.getMonth()]} ${date.getFullYear()}`;
-    } else {
-      // Weeks start Monday, so a week reads as a working week.
-      const monday = new Date(date);
-      monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
-      key = `${monday.getFullYear()}-${String(monday.getMonth() + 1).padStart(2, "0")}-${String(monday.getDate()).padStart(2, "0")}`;
-      label = `${monday.getDate()} ${MONTHS[monday.getMonth()]}`;
-    }
-    const b = out.get(key) ?? { date: key, label, booked: 0, netNew: 0, reengage: 0, meetings: [] };
-    b.booked += d.booked;
-    b.netNew += d.netNew;
-    b.reengage += d.reengage;
-    b.meetings = [...b.meetings, ...d.meetings];
-    out.set(key, b);
-  }
-  return [...out.values()].sort((a, b) => a.date.localeCompare(b.date));
-}
 
 const when = (iso: string | null) =>
   iso
@@ -83,67 +32,42 @@ const when = (iso: string | null) =>
       })
     : "no start time set";
 
-export function MeetingsBookedChart({ data }: { data: MeetingsBooked }) {
-  const [grain, setGrain] = useState<Grain>("day");
-  const [range, setRange] = useState<number>(30);
-  const [selected, setSelected] = useState<MeetingDay | null>(null);
-
-  // Changing grain changes what a sensible window is, so the range follows it
-  // rather than leaving a stale "14 days" selected on a monthly view.
-  const setGrainAndRange = (g: Grain) => {
-    setGrain(g);
-    setRange(RANGES[g][g === "day" ? 1 : 1]?.value ?? RANGES[g][0].value);
-    setSelected(null);
-  };
-
-  const days = aggregate(data.days.slice(-range), grain);
+export function MeetingsBookedChart({
+  meetings,
+  upcoming,
+  grain,
+}: {
+  meetings: BookedMeetingLite[];
+  /** Counted meetings still ahead, across the whole synced window. */
+  upcoming: number;
+  grain: Grain;
+}) {
+  const days = useMemo(() => bucketMeetings(meetings, grain), [meetings, grain]);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const selected: MeetingBucket | null = days.find((d) => d.key === selectedKey) ?? null;
   const total = days.reduce((s, d) => s + d.booked, 0);
   const netNew = days.reduce((s, d) => s + d.netNew, 0);
   const reengage = days.reduce((s, d) => s + d.reengage, 0);
-  const notCounted = days.reduce((s, d) => s + d.meetings.length - d.booked, 0);
+  const notCounted = days.reduce((s, d) => s + d.meetings.filter((m) => m.kind !== "net_new" && m.kind !== "reengage").length, 0);
   const activeDays = days.filter((d) => d.booked > 0).length;
   const step = Math.max(1, Math.ceil(days.length / 15));
   const ticks = days.filter((_, i) => i % step === 0).map((d) => d.label);
-  const unit = grain === "day" ? "day" : grain === "week" ? "week" : "month";
+  const unit = GRAIN_UNIT[grain];
+  const pick = (bar: unknown) => {
+    const key = (bar as { payload?: { key?: string } })?.payload?.key;
+    if (key) setSelectedKey(key);
+  };
 
   return (
     <Card>
       <CardHeader>
-        <div className="flex items-start justify-between gap-3">
-          <CardTitle className="flex items-center gap-2 text-base">
-            <CalendarCheck className="h-4 w-4" />
-            Meetings Scheduled
-          </CardTitle>
-          <div className="flex items-center gap-2 shrink-0">
-            <div className="flex items-center rounded-md border">
-              {(["day", "week", "month"] as Grain[]).map((g, i) => (
-                <button
-                  key={g}
-                  onClick={() => setGrainAndRange(g)}
-                  className={`px-2.5 py-1 text-sm capitalize ${i === 0 ? "rounded-l-md" : ""} ${
-                    i === 2 ? "rounded-r-md" : ""
-                  } ${grain === g ? "bg-foreground text-background" : "hover:bg-muted"}`}
-                >
-                  {g === "day" ? "Daily" : g === "week" ? "Weekly" : "Monthly"}
-                </button>
-              ))}
-            </div>
-            <select
-              value={range}
-              onChange={(e) => setRange(Number(e.target.value))}
-              className="h-8 rounded-md border bg-background px-2 text-sm"
-            >
-              {RANGES[grain].map((r) => (
-                <option key={r.value} value={r.value}>
-                  {r.label}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
+        <CardTitle className="flex items-center gap-2 text-base">
+          <CalendarCheck className="h-4 w-4" />
+          Meetings Booked
+        </CardTitle>
         <p className="text-muted-foreground text-sm mt-1">
-          From the calendar — a secondary view; deals created is the headline measure. Counted on
-          the day the meeting was booked, not the day it happens. Net new is a company
+          {GRAIN_WINDOW_LABEL[grain]}. Net new and re-engage meetings together, each company
+          counted once per {unit}, on the day the meeting was booked, not the day it happens. Net new is a company
           with no real conversation before; re-engage is one last spoken to over 30 days earlier.
           Follow-ups (another meeting with the same company in the last 90 days) and kick-offs are
           not counted. Click a {unit} to see every meeting, counted or not.
@@ -163,7 +87,7 @@ export function MeetingsBookedChart({ data }: { data: MeetingsBooked }) {
           </span>
           <span className="self-end text-muted-foreground">
             {notCounted > 0 && `${notCounted} follow-up/kick-off not counted · `}
-            {data.upcoming} still ahead
+            {upcoming} still ahead
             {activeDays > 0 && ` · ${(total / activeDays).toFixed(1)} per active ${unit}`}
           </span>
         </div>
@@ -186,14 +110,7 @@ export function MeetingsBookedChart({ data }: { data: MeetingsBooked }) {
               maxBarSize={34}
               radius={[0, 0, 0, 0]}
               cursor="pointer"
-              onClick={(bar) => {
-                const key = (bar as unknown as { payload?: { date?: string } })?.payload?.date;
-                // The AGGREGATED buckets, not the raw daily ones: at week or
-                // month grain the key is a period ("2026-11"), which never
-                // matches a daily date, so clicking did nothing.
-                const d = days.find((x) => x.date === key);
-                if (d) setSelected(d);
-              }}
+              onClick={pick}
             />
             <Bar
               dataKey="reengage"
@@ -202,14 +119,7 @@ export function MeetingsBookedChart({ data }: { data: MeetingsBooked }) {
               maxBarSize={34}
               radius={[3, 3, 0, 0]}
               cursor="pointer"
-              onClick={(bar) => {
-                const key = (bar as unknown as { payload?: { date?: string } })?.payload?.date;
-                // The AGGREGATED buckets, not the raw daily ones: at week or
-                // month grain the key is a period ("2026-11"), which never
-                // matches a daily date, so clicking did nothing.
-                const d = days.find((x) => x.date === key);
-                if (d) setSelected(d);
-              }}
+              onClick={pick}
             />
           </BarChart>
         </ResponsiveContainer>
@@ -221,13 +131,13 @@ export function MeetingsBookedChart({ data }: { data: MeetingsBooked }) {
                 {selected.label}
                 <span className="text-muted-foreground font-normal">
                   {" "}
-                  · {selected.booked} counted
+                  · {selected.netNew} net new · {selected.reengage} re-engage
                   {selected.meetings.length > selected.booked &&
-                    ` · ${selected.meetings.length - selected.booked} not counted`}
+                    ` · ${selected.meetings.length - selected.booked} not counted (follow-up, kick-off or same company)`}
                 </span>
               </p>
               <button
-                onClick={() => setSelected(null)}
+                onClick={() => setSelectedKey(null)}
                 className="text-sm text-muted-foreground hover:underline shrink-0"
               >
                 Close
@@ -251,7 +161,7 @@ export function MeetingsBookedChart({ data }: { data: MeetingsBooked }) {
                 </li>
               ))}
               {selected.meetings.length === 0 && (
-                <li className="text-muted-foreground">No meetings booked this day.</li>
+                <li className="text-muted-foreground">No meetings booked this {unit}.</li>
               )}
             </ul>
             <p className="text-muted-foreground text-xs mt-3 pt-2 border-t">
