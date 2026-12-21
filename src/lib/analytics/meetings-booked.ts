@@ -3,7 +3,8 @@ import { getConversationKinds, COUNTED_KINDS, type MeetingKind } from "./convers
 
 export interface BookedMeeting {
   id: string;
-  /** The HubSpot company the meeting is attached to, null when it has none. */
+  /** The HubSpot company the meeting is attached to; failing that, a deal's
+   *  company or the attendees' email domain. Null only when none is known. */
   client: string | null;
   /** When it is scheduled to happen, null if HubSpot held no start time. */
   scheduledFor: string | null;
@@ -61,14 +62,29 @@ export async function getMeetingsBooked(
   start.setHours(0, 0, 0, 0);
   start.setDate(start.getDate() - (days - 1));
 
-  const [rows, kinds] = await Promise.all([
+  const [rows, kinds, dealCompanies] = await Promise.all([
     db.hubspotActivity.findMany({
       where: { type: "meeting", timestamp: { gte: start }, ...(ownerId ? { ownerId } : {}) },
-      select: { id: true, timestamp: true, status: true, outcome: true, clientName: true },
+      select: { id: true, timestamp: true, status: true, outcome: true, clientName: true, domain: true },
       orderBy: { timestamp: "asc" },
     }),
     getConversationKinds(),
+    db.hubspotDeal.findMany({
+      where: { domain: { not: null }, companyName: { not: null } },
+      select: { domain: true, companyName: true },
+      orderBy: { createDate: "desc" },
+    }),
   ]);
+
+  // A meeting HubSpot never tied to a company record still has its attendees'
+  // email domain. Name it from a deal with that domain, else show the domain,
+  // rather than "No company attached".
+  const nameByDomain = new Map<string, string>();
+  for (const d of dealCompanies) {
+    if (!nameByDomain.has(d.domain!)) nameByDomain.set(d.domain!, d.companyName!.trim());
+  }
+  const companyLabel = (r: { clientName: string | null; domain: string | null }) =>
+    r.clientName ?? (r.domain ? nameByDomain.get(r.domain) ?? r.domain : null);
 
   // Seed every day so a quiet day is a visible zero rather than a gap.
   const buckets = new Map<string, MeetingDay>();
@@ -101,7 +117,7 @@ export async function getMeetingsBooked(
     if (ahead && counted) upcoming++;
     bucket.meetings.push({
       id: r.id,
-      client: r.clientName,
+      client: companyLabel(r),
       scheduledFor: valid ? scheduled!.toISOString() : null,
       outcome: r.outcome,
       upcoming: ahead,

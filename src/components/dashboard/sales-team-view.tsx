@@ -270,7 +270,7 @@ export function SalesTeamView({
         split
         itemsOf={(p, key) =>
           (meetingBuckets.get(p.slug)?.find((b) => b.key === key)?.meetings ?? []).map((m) => ({
-            primary: `${m.client ?? "No company attached"} · ${MEETING_KIND_LABEL[m.kind]}`,
+            primary: `${m.client ?? "Company unknown"} · ${MEETING_KIND_LABEL[m.kind]}`,
             secondary: fmtWhen(m.scheduledFor),
           }))
         }
