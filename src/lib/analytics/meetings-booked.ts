@@ -11,6 +11,10 @@ export interface BookedMeeting {
   upcoming: boolean;
   /** Net new / re-engage count as bookings; follow-ups and kick-offs are listed but not counted. */
   kind: MeetingKind;
+  /** The company it was matched to — a chart counts each company once per period. */
+  company: string | null;
+  /** When it was booked (ISO): the day it counts on. */
+  bookedAt: string;
 }
 
 export interface MeetingDay {
@@ -102,6 +106,8 @@ export async function getMeetingsBooked(
       outcome: r.outcome,
       upcoming: ahead,
       kind,
+      company: kinds.meetingCompany.get(r.id) ?? null,
+      bookedAt: r.timestamp.toISOString(),
     });
   }
   for (const b of buckets.values()) {

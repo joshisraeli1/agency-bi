@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import {
   BarChart,
@@ -20,7 +20,8 @@ import { formatCurrency } from "@/lib/utils";
 import { SalesActivityCharts } from "@/components/dashboard/sales-activity-charts";
 import { CallActivityChart } from "@/components/dashboard/call-activity-chart";
 import { MeetingsBookedChart } from "@/components/dashboard/meetings-booked-chart";
-import { WeeklyDealsChart, type DealWeek } from "@/components/dashboard/weekly-deals-chart";
+import { DealsCreatedChart } from "@/components/dashboard/deals-created-chart";
+import type { CreatedDeal, Grain } from "@/lib/analytics/period-buckets";
 import type { CommissionSales, CommissionMonth } from "@/lib/analytics/commission-sales";
 import type { SalesActivity } from "@/lib/analytics/sales-activity";
 import type { CallActivity } from "@/lib/analytics/call-activity";
@@ -58,13 +59,18 @@ const asDate = (d: Date | string) =>
   new Date(d).toLocaleDateString("en-AU", { day: "numeric", month: "short", year: "numeric" });
 
 export function CommissionSalesView({
-  dealWeeks,
+  createdDeals,
+  grain,
+  grainToggle,
   data,
   activity,
   callActivity,
   meetings,
 }: {
-  dealWeeks: DealWeek[];
+  createdDeals: CreatedDeal[];
+  grain: Grain;
+  /** The Daily / Weekly / Monthly links, rendered by the server page. */
+  grainToggle?: ReactNode;
   data: CommissionSales;
   activity: SalesActivity;
   callActivity: CallActivity;
@@ -95,12 +101,15 @@ export function CommissionSalesView({
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-3xl font-bold">{data.ownerName}</h1>
-        <p className="text-muted-foreground mt-1">
-          Commission year {asDate(data.yearStart)} – {asDate(data.yearEnd)}
-          {data.notStarted ? " · starts soon" : ` · ${data.monthsElapsed} of 12 months elapsed`}
-        </p>
+      <div className="flex items-start justify-between gap-4 flex-wrap">
+        <div>
+          <h1 className="text-3xl font-bold">{data.ownerName}</h1>
+          <p className="text-muted-foreground mt-1">
+            Commission year {asDate(data.yearStart)} – {asDate(data.yearEnd)}
+            {data.notStarted ? " · starts soon" : ` · ${data.monthsElapsed} of 12 months elapsed`}
+          </p>
+        </div>
+        {grainToggle}
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -150,9 +159,9 @@ export function CommissionSalesView({
           split net new / re-engage. The calendar view follows as a secondary
           measure. Both sit outside the not-started guard — he was booking
           before the commission year opened. */}
-      <WeeklyDealsChart weeks={dealWeeks} />
+      <DealsCreatedChart deals={createdDeals} grain={grain} />
 
-      <MeetingsBookedChart data={meetings} />
+      <MeetingsBookedChart meetings={meetings.days.flatMap((d) => d.meetings)} upcoming={meetings.upcoming} grain={grain} />
 
       {data.notStarted && (
         <Card>

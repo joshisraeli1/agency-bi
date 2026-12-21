@@ -74,7 +74,13 @@ function normaliseName(name: string | null | undefined): string | null {
 export function classifyConversations(
   activities: ActivityInput[],
   deals: DealInput[]
-): { meetingKind: Map<string, MeetingKind>; dealKind: Map<string, DealKind> } {
+): {
+  meetingKind: Map<string, MeetingKind>;
+  dealKind: Map<string, DealKind>;
+  /** The company each meeting / deal was matched to, so a chart can count a company once. */
+  meetingCompany: Map<string, string | null>;
+  dealCompany: Map<string, string | null>;
+} {
   // Names seen alongside a domain let a meeting or deal with only a name join
   // the same company — "Lightspeed" the company and lightspeedhq.com.
   const domainByName = new Map<string, string>();
@@ -137,8 +143,14 @@ export function classifyConversations(
     const key = meetingKeys.get(a.id);
     const at = a.at.getTime();
     const history = key ? touches.get(key) ?? [] : [];
+    // Two meetings with one company booked in the same minute (Lightspeed's
+    // catch-up and kick-off) are one booking: the later id reads as the follow-up.
     const followUp = history.some(
-      (t) => t.meeting && t.id !== a.id && t.at < at && t.at >= at - FOLLOW_UP_WINDOW
+      (t) =>
+        t.meeting &&
+        t.id !== a.id &&
+        (t.at < at || (t.at === at && t.id < a.id)) &&
+        t.at >= at - FOLLOW_UP_WINDOW
     );
     if (followUp) {
       meetingKind.set(a.id, "follow_up");
@@ -160,7 +172,7 @@ export function classifyConversations(
     dealKind.set(d.id, history.some((t) => t.id !== d.id && t.at < at - t.gap) ? "reengage" : "net_new");
   }
 
-  return { meetingKind, dealKind };
+  return { meetingKind, dealKind, meetingCompany: meetingKeys, dealCompany: dealKeys };
 }
 
 /** Classification for every synced meeting and deal, once per render. */

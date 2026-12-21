@@ -5,7 +5,8 @@ import { getMichaelSalesData } from "@/lib/analytics/michael-sales";
 import { getSalesActivity } from "@/lib/analytics/sales-activity";
 import { getCallActivity } from "@/lib/analytics/call-activity";
 import { getMeetingsBooked } from "@/lib/analytics/meetings-booked";
-import { bucketDealWeeks } from "@/lib/analytics/deal-weeks";
+import { isGrain, type Grain } from "@/lib/analytics/period-buckets";
+import { GrainToggle } from "@/components/dashboard/grain-toggle";
 import { getCommissionSales } from "@/lib/analytics/commission-sales";
 import { CommissionSalesView } from "@/components/dashboard/commission-sales-view";
 import { SalesPersonBoard } from "@/components/dashboard/sales-person-board";
@@ -20,8 +21,10 @@ export const dynamic = "force-dynamic";
  */
 export default async function SalesPersonPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ slug: string }>;
+  searchParams: Promise<{ by?: string }>;
 }) {
   const session = await getSession();
   if (!session) redirect("/login");
@@ -40,6 +43,9 @@ export default async function SalesPersonPage({
   }
 
   const person = requested;
+  const { by } = await searchParams;
+  const grain: Grain = isGrain(by) ? by : "week";
+  const path = `/sales/${person.slug}`;
 
   if (person.goalModel === "commission") {
     const [commission, activity, calls, meetings, sales] = await Promise.all([
@@ -51,7 +57,9 @@ export default async function SalesPersonPage({
     ]);
     return (
       <CommissionSalesView
-        dealWeeks={bucketDealWeeks(sales.createdDeals)}
+        createdDeals={sales.createdDeals}
+        grain={grain}
+        grainToggle={<GrainToggle grain={grain} path={path} />}
         data={commission}
         activity={activity}
         callActivity={calls}
@@ -72,6 +80,8 @@ export default async function SalesPersonPage({
       activity={activity}
       callActivity={callActivity}
       meetings={meetings}
+      grain={grain}
+      path={path}
     />
   );
 }
